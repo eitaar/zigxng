@@ -18,10 +18,17 @@ pub fn search(arena: std.mem.Allocator, req: types.SearchRequest, is_japanese: b
     else
         "Accept-Language: en-US,en;q=0.9";
 
+    const period: []const u8 = switch (req.time_range) {
+        .any => "",
+        .day => "&df=d",
+        .week => "&df=w",
+        .month => "&df=m",
+        .year => "&df=y",
+    };
     const init_url = try std.fmt.allocPrint(
         arena,
-        "https://duckduckgo.com/?q={s}&kl={s}&ia=web",
-        .{ encoded, kl },
+        "https://duckduckgo.com/?q={s}&kl={s}&ia=web{s}",
+        .{ encoded, kl, period },
     );
 
     var cookie_hdr: []const u8 = req.cookie_header orelse "";

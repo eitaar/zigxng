@@ -83,6 +83,25 @@ pub const EngineId = enum {
         return null;
     }
 
+    /// Whether the engine understands `site:`. The others are only filtered after they answer.
+    pub fn takesSiteOperator(self: EngineId) bool {
+        return switch (self) {
+            .google, .startpage, .google_news, .yahoo_jp, .brave, .ddg, .bing => true,
+            else => false,
+        };
+    }
+
+    /// How `--freshness` is honoured. An engine that would ignore it is never asked.
+    pub fn freshness(self: EngineId) enum { native, by_date, unsupported } {
+        return switch (self) {
+            // The engine filters by itself.
+            .google, .startpage, .google_news, .yahoo_jp, .brave, .ddg => .native,
+            // Every result carries its publication date, so old ones are dropped here.
+            .hackernews, .arxiv, .openalex, .europepmc, .zenn, .qiita => .by_date,
+            .bing, .mwmbl, .mdn, .doc_catalog, .mojeek, .marginalia, .stackexchange, .dblp, .egov_laws, .wikipedia, .github => .unsupported,
+        };
+    }
+
     pub fn category(self: EngineId) []const u8 {
         return switch (self) {
             .google, .startpage, .yahoo_jp, .bing, .brave, .mwmbl, .mojeek, .marginalia, .ddg => "general",
@@ -153,6 +172,25 @@ pub const TimeRange = enum {
         if (std.ascii.eqlIgnoreCase(s, "year") or std.ascii.eqlIgnoreCase(s, "y")) return .year;
         return null;
     }
+
+    /// Whether a date starting with `YYYY-MM-DD` is recent enough. Dates have no time of day, so
+    /// `day` also accepts yesterday. Anything unreadable is not recent.
+    pub fn contains(self: TimeRange, date: []const u8, now_sec: i64) bool {
+        const days: i64 = switch (self) {
+            .any => return true,
+            .day => 1,
+            .week => 7,
+            .month => 31,
+            .year => 366,
+        };
+        if (date.len < 10 or date[4] != '-' or date[7] != '-') return false;
+        const cutoff: std.time.epoch.EpochSeconds = .{ .secs = @intCast(@max(now_sec - days * std.time.s_per_day, 0)) };
+        const year_day = cutoff.getEpochDay().calculateYearDay();
+        const month_day = year_day.calculateMonthDay();
+        var buf: [16]u8 = undefined;
+        const oldest = std.fmt.bufPrint(&buf, "{d:0>4}-{d:0>2}-{d:0>2}", .{ year_day.year, month_day.month.numeric(), month_day.day_index + 1 }) catch return false;
+        return std.mem.order(u8, date[0..10], oldest) != .lt;
+    }
 };
 
 pub const OutputFormat = enum {
@@ -178,6 +216,8 @@ pub const EngineErrorKind = enum {
     empty,
     timeout,
     network,
+    /// The engine cannot do what the request asks for. Nothing was sent.
+    unsupported,
 
     pub fn label(self: EngineErrorKind) []const u8 {
         return switch (self) {
@@ -188,6 +228,7 @@ pub const EngineErrorKind = enum {
             .empty => "empty",
             .timeout => "timeout",
             .network => "network",
+            .unsupported => "unsupported",
         };
     }
 };
@@ -279,4 +320,15 @@ test "engine id round-trip" {
     try t.expectEqual(EngineId.ddg, EngineId.fromName("duckduckgo").?);
     try t.expectEqual(EngineId.yahoo_jp, EngineId.fromName("yahoo").?);
     try t.expect(EngineId.fromName("unknown") == null);
+}
+
+test "freshness keeps dates inside the window only" {
+    const t = std.testing;
+    const now: i64 = 1_798_329_600; // 2026-12-27T00:00:00Z
+    try t.expect(TimeRange.day.contains("2026-12-26T09:00:00Z", now));
+    try t.expect(!TimeRange.day.contains("2026-12-25", now));
+    try t.expect(TimeRange.week.contains("2026-12-20", now));
+    try t.expect(!TimeRange.week.contains("2026-12-19", now));
+    try t.expect(!TimeRange.year.contains("2025", now));
+    try t.expect(TimeRange.any.contains("", now));
 }

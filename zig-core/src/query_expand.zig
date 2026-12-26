@@ -34,12 +34,22 @@ pub const FanOutPlan = struct {
 };
 
 const stop_words = [_][]const u8{
-    "how",      "to",       "what",     "is",       "are",      "the",      "a",
-    "an",       "in",       "on",       "for",      "of",       "with",     "and",
-    "or",       "best",     "way",      "guide",    "tutorial", "example",  "examples",
-    "explained","difference","between", "compare",  "comparison",
-    "使い方",     "やり方",     "方法",       "とは",       "解説",       "入門",       "まとめ",
-    "比較",       "違い",       "おすすめ",     "手順",       "基本",
+    "how",       "to",         "what",    "is",      "are",        "the",     "a",
+    "an",        "in",         "on",      "for",     "of",         "with",    "and",
+    "or",        "best",       "way",     "guide",   "tutorial",   "example", "examples",
+    "explained", "difference", "between", "compare", "comparison",
+    "使い方",
+    "やり方",
+    "方法",
+    "とは",
+    "解説",
+    "入門",
+    "まとめ",
+    "比較",
+    "違い",
+    "おすすめ",
+    "手順",
+    "基本",
 };
 
 fn isStopWord(tok: []const u8) bool {

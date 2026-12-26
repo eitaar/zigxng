@@ -8,10 +8,17 @@ const common = @import("engines.zig");
 
 pub fn search(arena: std.mem.Allocator, req: types.SearchRequest) !types.EngineOutcome {
     const encoded = try common.urlEncode(arena, req.query);
+    const period: []const u8 = switch (req.time_range) {
+        .any => "",
+        .day => "&vd=d",
+        .week => "&vd=w",
+        .month => "&vd=m1",
+        .year => "&vd=y",
+    };
     const url = try std.fmt.allocPrint(
         arena,
-        "https://search.yahoo.co.jp/search?p={s}&ei=UTF-8",
-        .{encoded},
+        "https://search.yahoo.co.jp/search?p={s}&ei=UTF-8{s}",
+        .{ encoded, period },
     );
 
     const headers = [_][]const u8{"Accept-Language: ja,en-US;q=0.8,en;q=0.6"};

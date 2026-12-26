@@ -65,6 +65,67 @@ fn cloneOutcomeCompact(alloc: std.mem.Allocator, res: types.EngineOutcome) !type
     };
 }
 
+/// Adds `site:` for the wanted domains, so engines search inside them instead of losing their results to
+/// the filter in rank.zig. A query that has its own `site:` stays as it is.
+fn withSites(arena: std.mem.Allocator, query: []const u8, domains: []const []const u8) ![]const u8 {
+    const max_sites = 6; // Longer OR lists get cut or refused by the engines.
+    if (domains.len == 0 or domains.len > max_sites or router.hasSiteOperator(query)) return query;
+    var out: std.Io.Writer.Allocating = .init(arena);
+    const w = &out.writer;
+    w.print("{s} ", .{query}) catch return error.OutOfMemory;
+    if (domains.len > 1) w.writeByte('(') catch return error.OutOfMemory;
+    for (domains, 0..) |domain, i| {
+        w.print("{s}site:{s}", .{ if (i > 0) " OR " else "", domain }) catch return error.OutOfMemory;
+    }
+    if (domains.len > 1) w.writeByte(')') catch return error.OutOfMemory;
+    return out.written();
+}
+
+test "wanted domains become site operators" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const eq = std.testing.expectEqualStrings;
+    try eq("zig", try withSites(a, "zig", &.{}));
+    try eq("zig site:ziglang.org", try withSites(a, "zig", &.{"ziglang.org"}));
+    try eq("zig (site:a.jp OR site:b.jp)", try withSites(a, "zig", &.{ "a.jp", "b.jp" }));
+    try eq("zig site:x.jp", try withSites(a, "zig site:x.jp", &.{"a.jp"}));
+}
+
+test "results without a recent date are dropped, and none left is a typed failure" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const now: i64 = 1_798_329_600; // 2026-12-27
+    const r: types.RawResult = .{ .url = "u", .title = "t", .content = "", .engine = .arxiv, .position = 1 };
+    var fresh = r;
+    fresh.published_date = "2026-12-26T00:00:00Z";
+    var old = r;
+    old.published_date = "2020-01-01";
+    const mixed = keepRecent(arena.allocator(), .{ .ok = .{ .results = &.{ old, r, fresh }, .elapsed_ms = 1 } }, .arxiv, .week, now);
+    try std.testing.expectEqual(@as(usize, 1), mixed.ok.results.len);
+    const none = keepRecent(arena.allocator(), .{ .ok = .{ .results = &.{old}, .elapsed_ms = 1 } }, .arxiv, .week, now);
+    try std.testing.expectEqual(types.EngineErrorKind.empty, none.err.kind);
+}
+
+/// Drops results outside the freshness window for engines that date their results but do not filter.
+fn keepRecent(arena: std.mem.Allocator, outcome: types.EngineOutcome, engine: types.EngineId, range: types.TimeRange, now_sec: i64) types.EngineOutcome {
+    if (range == .any or outcome != .ok or engine.freshness() != .by_date) return outcome;
+    var kept: std.ArrayList(types.RawResult) = .empty;
+    for (outcome.ok.results) |r| {
+        if (range.contains(r.published_date orelse "", now_sec)) kept.append(arena, r) catch break;
+    }
+    if (kept.items.len == 0) return .{ .err = .{
+        .engine = engine,
+        .kind = .empty,
+        .detail = "no result inside the freshness window",
+        .http_status = 200,
+        .elapsed_ms = outcome.ok.elapsed_ms,
+    } };
+    var ok = outcome.ok;
+    ok.results = kept.items;
+    return .{ .ok = ok };
+}
+
 const WorkerSlot = struct {
     allocator: std.mem.Allocator,
     io: std.Io,
@@ -80,6 +141,12 @@ const WorkerSlot = struct {
         const alloc = arena.allocator();
         const t0 = nowWall(self.io);
 
+        if (self.req.time_range != .any and self.engine.freshness() == .unsupported) {
+            self.outcome = .{ .err = .{ .engine = self.engine, .kind = .unsupported, .detail = "cannot filter by freshness" } };
+            self.arena_owner = arena;
+            return;
+        }
+
         const is_local = self.engine == .doc_catalog;
         var cache_key: ?[]u8 = null;
         if (!is_local) {
@@ -88,7 +155,7 @@ const WorkerSlot = struct {
                 if (!self.req.no_cache) {
                     if (cache_key) |ck| {
                         if (db.getCachedResults(alloc, self.engine, ck, t0.sec)) |hit| {
-                            self.outcome = .{ .ok = .{ .results = hit, .elapsed_ms = 0 } };
+                            self.outcome = keepRecent(alloc, .{ .ok = .{ .results = hit, .elapsed_ms = 0 } }, self.engine, self.req.time_range, t0.sec);
                             self.arena_owner = arena;
                             return;
                         }
@@ -176,7 +243,7 @@ const WorkerSlot = struct {
             }
         }
 
-        self.outcome = res;
+        self.outcome = keepRecent(alloc, res, self.engine, self.req.time_range, t0.sec);
         self.arena_owner = arena;
     }
 
@@ -224,6 +291,9 @@ pub fn executeSearchWithGuard(
     var ok_list: std.ArrayList(types.EngineId) = .empty;
     var fail_list: std.ArrayList(types.EngineFailure) = .empty;
 
+    var site_req = req;
+    site_req.query = try withSites(arena, req.query, req.include_domains);
+
     // Build primary batch + optional classical sub-query fan-out tasks running concurrently
     // on fast, keyless engines (zero rate-limit risk and ~0ms wall-clock overhead).
     var primary_tasks: [24]BatchTask = undefined;
@@ -232,7 +302,7 @@ pub fn executeSearchWithGuard(
         if (primary_count >= primary_tasks.len) break;
         primary_tasks[primary_count] = .{
             .engine = eng,
-            .req = req,
+            .req = if (eng.takesSiteOperator()) site_req else req,
             .is_japanese = rp.is_japanese,
             .position_offset = 0,
             .is_fanout = false,
@@ -248,6 +318,7 @@ pub fn executeSearchWithGuard(
             sub_req.query = sub_q;
             const sub_is_ja = router.containsJapanese(sub_q);
             for (fan_engines) |eng| {
+                if (req.time_range != .any and eng.freshness() == .unsupported) continue;
                 if (primary_count >= primary_tasks.len) break;
                 primary_tasks[primary_count] = .{
                     .engine = eng,
@@ -276,7 +347,7 @@ pub fn executeSearchWithGuard(
             if (fb_count >= fb_tasks.len) break;
             fb_tasks[fb_count] = .{
                 .engine = eng,
-                .req = req,
+                .req = if (eng.takesSiteOperator()) site_req else req,
                 .is_japanese = rp.is_japanese,
                 .position_offset = 0,
                 .is_fanout = false,

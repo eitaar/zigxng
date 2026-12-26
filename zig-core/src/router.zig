@@ -20,6 +20,30 @@ pub const RoutePlan = struct {
         return self.fallback_buf[0..self.fallback_len];
     }
 
+    /// Keeps only engines that honour `--freshness`, and asks Google News too, unless it is already asked.
+    fn requireFreshness(self: *RoutePlan) void {
+        self.primary_len = keepFresh(self.primary_buf[0..self.primary_len]);
+        self.fallback_len = keepFresh(self.fallback_buf[0..self.fallback_len]);
+        const news: types.EngineId = .google_news;
+        if (self.category == .academic or std.mem.indexOfScalar(types.EngineId, self.primary(), news) != null) return;
+        if (std.mem.indexOfScalar(types.EngineId, self.fallback(), news)) |i| {
+            std.mem.copyForwards(types.EngineId, self.fallback_buf[i .. self.fallback_len - 1], self.fallback_buf[i + 1 .. self.fallback_len]);
+            self.fallback_len -= 1;
+        }
+        self.primary_buf[self.primary_len] = news;
+        self.primary_len += 1;
+    }
+
+    fn keepFresh(list: []types.EngineId) usize {
+        var n: usize = 0;
+        for (list) |engine| {
+            if (engine.freshness() == .unsupported) continue;
+            list[n] = engine;
+            n += 1;
+        }
+        return n;
+    }
+
     fn setPrimary(self: *RoutePlan, list: []const types.EngineId) void {
         const n = @min(list.len, self.primary_buf.len);
         @memcpy(self.primary_buf[0..n], list[0..n]);
@@ -49,11 +73,11 @@ pub fn containsJapanese(s: []const u8) bool {
 }
 
 const tech_keywords = [_][]const u8{
-    "zig",     "rust",      "cargo",     "github",    "git",       "python",
-    "npm",     "crate",     "error",     "exception", "segfault",  "compiler",
-    "api",     "sdk",       "mcp",       "sqlite",    "http",      "tls",
-    "linux",   "glibc",     "docker",    "kubernetes","std.",      "::",
-    "docs",    "benchmark", "algorithm", "regex",     "json",      "cli",
+    "zig",   "rust",      "cargo",     "github",     "git",      "python",
+    "npm",   "crate",     "error",     "exception",  "segfault", "compiler",
+    "api",   "sdk",       "mcp",       "sqlite",     "http",     "tls",
+    "linux", "glibc",     "docker",    "kubernetes", "std.",     "::",
+    "docs",  "benchmark", "algorithm", "regex",      "json",     "cli",
 };
 
 pub fn looksTechnical(query: []const u8) bool {
@@ -75,19 +99,36 @@ pub fn looksTechnical(query: []const u8) bool {
 }
 
 const academic_keywords = [_][]const u8{
-    "paper",             "arxiv",        "doi",          "survey",        "literature",
-    "transformer",       "crispr",       "genome",       "clinical",      "theorem",
-    "proof",             "retrieval",    "neural",       "diffusion",     "meta-analysis",
-    "citation",          "preprint",     "journal",      "biomedical",    "quantum",
-    "mrna",              "vaccine",      "protein",      "microbiome",    "perovskite",
-    "superconductivity", "tokamak",      "lensing",      "dendrite",      "alphafold",
-    "論文",                "研究",           "学会",           "サーベイ",        "査読",
+    "paper",             "arxiv",     "doi",     "survey",     "literature",
+    "transformer",       "crispr",    "genome",  "clinical",   "theorem",
+    "proof",             "retrieval", "neural",  "diffusion",  "meta-analysis",
+    "citation",          "preprint",  "journal", "biomedical", "quantum",
+    "mrna",              "vaccine",   "protein", "microbiome", "perovskite",
+    "superconductivity", "tokamak",   "lensing", "dendrite",   "alphafold",
+    "論文",
+    "研究",
+    "学会",
+    "サーベイ",
+    "査読",
 };
 
 const ja_law_keywords = [_][]const u8{
-    "法",     "法令",   "法律",   "条文",   "控除",   "確定申告",
-    "税",     "年金",   "労働",   "憲法",   "民法",   "著作権",
-    "個人情報", "インボイス", "ふるさと納税", "マイナンバー",
+    "法",
+    "法令",
+    "法律",
+    "条文",
+    "控除",
+    "確定申告",
+    "税",
+    "年金",
+    "労働",
+    "憲法",
+    "民法",
+    "著作権",
+    "個人情報",
+    "インボイス",
+    "ふるさと納税",
+    "マイナンバー",
 };
 
 pub fn looksLegalJa(query: []const u8) bool {
@@ -179,6 +220,7 @@ pub fn plan(req: types.SearchRequest) RoutePlan {
             }
         },
     }
+    if (req.time_range != .any) rp.requireFreshness();
     return rp;
 }
 
@@ -317,4 +359,19 @@ test "explicit engines override router" {
     try t.expectEqual(types.EngineId.wikipedia, rp.primary()[0]);
     try t.expectEqual(types.EngineId.github, rp.primary()[1]);
     try t.expectEqual(@as(usize, 0), rp.fallback().len);
+}
+
+test "with freshness, only engines that honour it are asked" {
+    const t = std.testing;
+    for ([_][]const u8{ "日銀 政策金利", "Rust 所有権 入門", "sourdough starter", "zig std.Io", "retrieval survey paper", "論文 拡散モデル" }) |query| {
+        const rp = plan(.{ .query = query, .time_range = .day });
+        try t.expect(rp.primary().len > 0);
+        for (rp.primary()) |e| try t.expect(e.freshness() != .unsupported);
+        for (rp.fallback()) |e| {
+            try t.expect(e.freshness() != .unsupported);
+            try t.expect(std.mem.indexOfScalar(types.EngineId, rp.primary(), e) == null);
+        }
+    }
+    const news = plan(.{ .query = "日銀 政策金利", .time_range = .day });
+    try t.expect(std.mem.indexOfScalar(types.EngineId, news.primary(), .google_news) != null);
 }
