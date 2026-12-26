@@ -7,10 +7,11 @@
 | 文書 | 内容 | 更新タイミング |
 |---|---|---|
 | [PRINCIPLES.md](PRINCIPLES.md) | 設計の原則、4 つの評価軸、非目標 | 方針が変わったとき |
-| [ARCHITECTURE.md](ARCHITECTURE.md) | Tier 構成、ルーティング、RRF、型付き失敗、SQLite キャッシュ、Zrawl との共有基盤 | 構成・モジュール設計を変えたとき |
-| [ZRAWL_INTEGRATION.md](ZRAWL_INTEGRATION.md) | `zigxng` × `zrawl` の JSONL/パイプ契約、MCP 統合仕様、トークン予算制御 | インターフェース契約を変えたとき |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | 検索先、ルーティング、順位付け、失敗の種類、SQLite、モジュール | 構成・モジュール設計を変えたとき |
+| [ZRAWL_INTEGRATION.md](ZRAWL_INTEGRATION.md) | `zigxng` と `zrawl` のパイプ契約、JSONL の形、終了コード | インターフェース契約を変えたとき |
 | [DECISIONS.md](DECISIONS.md) | 設計判断の記録（D-001〜） | 重要な判断をしたとき |
-| [ROADMAP.md](ROADMAP.md) | フェーズ別の実装計画とベンチマーク合格ライン | フェーズ完了・目標見直し時 |
+| [ROADMAP.md](ROADMAP.md) | 現在地、次の作業、合格の条件 | 作業を終えたとき、目標を見直したとき |
+| [GOOGLE_ESCALATION.md](GOOGLE_ESCALATION.md) | Chrome を使わない方針と、利用者の IP を守る仕組み | 休止・間隔・キャッシュを変えたとき |
 
 ## 記述ルール
 

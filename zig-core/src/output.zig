@@ -141,6 +141,10 @@ fn writeJsonl(writer: *std.Io.Writer, resp: types.SearchResponse, explain: bool)
         try js.beginArray();
         for (resp.engines_ok) |e| try js.write(e.name());
         try js.endArray();
+        try js.objectField("engines_failed");
+        try js.beginArray();
+        for (resp.failures) |f| try js.write(.{ .engine = f.engine.name(), .kind = f.kind.label(), .detail = f.detail });
+        try js.endArray();
         try js.endObject();
         try writer.writeByte('\n');
     }
@@ -203,4 +207,18 @@ test "writes valid SearXNG-compatible JSON" {
     const parsed = try std.json.parseFromSlice(std.json.Value, t.allocator, alloc_writer.written(), .{});
     defer parsed.deinit();
     try t.expectEqualStrings("医療費控除", parsed.value.object.get("query").?.string);
+}
+
+test "the JSONL summary names the engines that failed" {
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    try writeResponse(&out.writer, .{
+        .query = "q",
+        .category = .en_general,
+        .elapsed_ms = 1,
+        .results = &.{},
+        .engines_ok = &.{},
+        .failures = &.{.{ .engine = .brave, .kind = .blocked, .detail = "HTTP 403" }},
+    }, .jsonl, true);
+    try std.testing.expect(std.mem.indexOf(u8, out.written(), "\"engines_failed\":[{\"engine\":\"brave\",\"kind\":\"blocked\",\"detail\":\"HTTP 403\"}]") != null);
 }

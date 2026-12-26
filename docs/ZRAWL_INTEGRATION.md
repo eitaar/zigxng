@@ -37,15 +37,13 @@ zigxng search "確定申告 医療費控除 やり方" \
   "url": "https://www.nta.go.jp/taxes/shiraberu/taxanswer/shotoku/1120.htm",
   "title": "No.1120 医療費を支払ったとき（医療費控除）｜国税庁",
   "snippet": "その年の1月1日から12月31日までの間に自己又は自己と生計を一にする配偶者やその他の親族のために医療費を支払った場合...",
-  "engines": ["google", "yahoo_jp"],
+  "engines": ["yahoo_jp", "doc_catalog"],
   "score": 0.0327,
-  "domain": "www.nta.go.jp",
-  "published_at": null,
-  "lang": "ja"
+  "domain": "www.nta.go.jp"
 }
 ```
 
-末尾に 1 行のサマリーレコード（`--include-meta` 指定時）を付けられるようにします。
+末尾に 1 行のサマリーレコード（`--explain` 指定時）を付けられます。
 
 ```json
 {
@@ -53,37 +51,31 @@ zigxng search "確定申告 医療費控除 やり方" \
   "query": "確定申告 医療費控除 やり方",
   "category": "ja_general",
   "elapsed_ms": 480,
-  "cache_hit": false,
-  "engines_ok": ["google", "yahoo_jp"],
-  "engines_failed": []
+  "engines_ok": ["yahoo_jp", "doc_catalog", "wikipedia"],
+  "engines_failed": [{"engine": "egov_laws", "kind": "timeout", "detail": "Timeout"}]
 }
 ```
 
-将来的に Zrawl 側の `--stdin` が JSONL の `url` フィールドを直接読めるようになれば、URL だけでなく検索時の `title` / `snippet` / `rank` を保持したままマージ出力できます。
+`published_at` は日付が分かる結果にだけ付きます。JSON のほかの形式では失敗した検索先を標準エラーにも書きます。
 
-## 2. MCP 統合サーバー設計（`zigxng mcp`）
+Zrawl の `--stdin` が受け取るのは、1 行に 1 つの URL だけです。検索の題名や順位と本文を対応させるには、両方の `url` を突き合わせます。Zrawl は終わった順に結果を返します。
 
-AI エージェント（Claude Code / Cursor / 各種 MCP クライアント）からは、**1 つの MCP サーバーとして「検索＋本文取得」を完結**できるようにします。
+## 2. MCP
 
-### 公開ツール（最小の 4 ツール）
+`zigxng mcp` のツールは `zigxng_search` と `zigxng_list_engines` です。本文は `zrawl auto` を直接呼んで取ります。本文を返すツールは持ちません(D-009)。
 
-| ツール名 | 実体 | 役割 |
+## 3. 終了コードと失敗の名前
+
+終了コードはどちらも、0 が成功、1 が検索か取得の失敗、2 が引数の誤りです。ZigXNG では 0 件も 1 です。
+
+失敗の名前は次のとおりです。同じ意味のものは同じ名前にしていますが、通信の失敗だけは違います。
+
+| 意味 | ZigXNG | Zrawl |
 |---|---|---|
-| `search` | ZigXNG 本体 | ルーティング＋並列検索＋RRF 済みの上位結果（既定 5 件・最大 10 件、スニペット上限 500 文字）を返す |
-| `read_page` | `zrawl auto` 呼び出し | URL の本文を Markdown で取得（既定 `--public-only --max-chars 6000`、`query` 指定時は `--query` で関連セクションのみ抽出） |
-| `outline_page` | `zrawl auto --outline` | 長文ページの目次（見出し＋サイズ）だけを取得し、読むべき `--section N` を選ばせる |
-| `map_site` | `zrawl map` | 特定公式サイト内の URL 一覧をサイトマップとリンクから収集する |
-
-### RustXNG の MCP との決定的な違い
-
-- **本文取得の突破力が段違い**: `read_page` の裏側が素の HTTP ではなく **Zrawl（5 段エスカレーション・PDF/Office・SNS 対応）** なので、検索で引いた URL が SPA でも PDF でも Cloudflare 配下でも高確率で読める。
-- **任意 URL の読み取りにも対応可能**: 設定フラグで「同一セッションの検索 URL のみに制限（安全優先）」と「公開アドレスなら任意 URL 許可（`--public-only` 強制）」を切り替えられる。
-- **トークン予算制御**: `max_chars` に加え、`max_tokens`（概算またはトークナイザ指定）でレスポンス全体のサイズ上限を保証する。
-- **偽成功の透過伝達**: Zrawl が `blocked` や `thin` を返した場合、MCP レスポンスも「取得失敗（理由付き）」として正確に返し、エージェントに別の候補 URL を選ばせる。
-
-## 3. エラー契約の統一
-
-ZigXNG と Zrawl で終了コードとエラー語彙を揃えます。
-
-- **終了コード**: `0` = 成功、`1` = 取得/検索の失敗、`2` = 引数・設定エラー
-- **共通エラー語彙**: `blocked`, `rate_limited`, `timeout`, `thin`, `parser_broken`, `unsupported_type`, `network`, `public_only_violation`
+| 断られた | `blocked` | `blocked` |
+| 時間切れ | `timeout` | `timeout` |
+| 中身がない | `empty` | `empty`、`thin` |
+| 通信の失敗 | `network` | `network_error`、`http_error` |
+| 扱えない | `unsupported` | `unsupported_type`、`invalid_url` |
+| 回数の制限 | `rate_limited`、`cooldown` | `blocked` か `http_error` |
+| 読み取りの故障 | `parser_broken` | なし |

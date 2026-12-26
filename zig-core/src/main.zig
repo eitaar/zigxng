@@ -58,7 +58,7 @@ pub fn main(init: std.process.Init) !u8 {
             try output.writeResponse(&stdout.interface, res.response, req.format, req.explain);
             try stdout.interface.flush();
 
-            if (req.format == .urls and res.response.failures.len > 0) {
+            if (req.format != .json) {
                 for (res.response.failures) |f| {
                     try stderr.interface.print("warn: engine={s} kind={s} detail={s}\n", .{ f.engine.name(), f.kind.label(), f.detail });
                 }
