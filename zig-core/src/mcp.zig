@@ -8,6 +8,13 @@ const runner = @import("runner.zig");
 const output = @import("output.zig");
 const guard = @import("guard.zig");
 
+const engine_count = std.fmt.comptimePrint("{d}", .{types.all_engines.len});
+const engine_names = blk: {
+    var names: []const u8 = "";
+    for (types.all_engines, 0..) |eid, i| names = names ++ (if (i == 0) "" else ", ") ++ eid.name();
+    break :blk names;
+};
+
 pub const ServerConfig = struct {
     proxy: ?[]const u8 = null,
     github_token: ?[]const u8 = null,
@@ -163,8 +170,8 @@ pub fn handleMessageWithGuard(
     if (std.mem.eql(u8, method, "tools/list")) {
         const tools_schema =
             "{\"tools\":[" ++
-            "{\"name\":\"zigxng_search\",\"description\":\"Zero-Chrome, IP-safe metasearch across 15 hand-tuned engines (Yahoo JP, Bing, Brave, Startpage, Google News RSS, Hacker News, Stack Exchange, arXiv, OpenAlex, Mojeek, Marginalia, GitHub, Wikipedia, DDG, Google) with RRF+lexical reranking and token-budgeted snippets.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\",\"description\":\"Search query\"},\"max_results\":{\"type\":\"integer\",\"description\":\"Maximum ranked results (default 8)\"},\"max_chars\":{\"type\":\"integer\",\"description\":\"Total snippet character budget to prevent LLM context bloat (default 8000, 0=unlimited)\"},\"engines\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"Optional explicit engine names (e.g. google_news, hackernews, stackexchange, arxiv, openalex, startpage, yahoo_jp, bing, brave)\"},\"lang\":{\"type\":\"string\",\"description\":\"Language hint (e.g. ja, en)\"},\"freshness\":{\"type\":\"string\",\"enum\":[\"day\",\"week\",\"month\",\"year\"],\"description\":\"Recency filter\"},\"include_domains\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"Restrict results to these domains\"},\"exclude_domains\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"Exclude these domains\"}},\"required\":[\"query\"]}}," ++
-            "{\"name\":\"zigxng_list_engines\",\"description\":\"List all 15 ZigXNG search engines and their categories.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}" ++
+            "{\"name\":\"zigxng_search\",\"description\":\"Zero-Chrome, IP-safe metasearch across " ++ engine_count ++ " hand-tuned engines (" ++ engine_names ++ ") with RRF+lexical reranking and token-budgeted snippets.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\",\"description\":\"Search query\"},\"max_results\":{\"type\":\"integer\",\"description\":\"Maximum ranked results (default 8)\"},\"max_chars\":{\"type\":\"integer\",\"description\":\"Total snippet character budget to prevent LLM context bloat (default 8000, 0=unlimited)\"},\"engines\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"Optional explicit engine names from the list in the tool description. An unknown name is an error.\"},\"lang\":{\"type\":\"string\",\"description\":\"Language hint (e.g. ja, en)\"},\"freshness\":{\"type\":\"string\",\"enum\":[\"day\",\"week\",\"month\",\"year\"],\"description\":\"Recency filter\"},\"include_domains\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"Restrict results to these domains\"},\"exclude_domains\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"Exclude these domains\"}},\"required\":[\"query\"]}}," ++
+            "{\"name\":\"zigxng_list_engines\",\"description\":\"List all " ++ engine_count ++ " ZigXNG search engines and their categories.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}" ++
             "]}";
         try out.writeAll("{\"jsonrpc\":\"2.0\",\"id\":");
         var js_id: std.json.Stringify = .{ .writer = out };
@@ -250,21 +257,29 @@ pub fn handleMessageWithGuard(
                 if (v == .string and v.string.len > 0) req.language = v.string;
             }
             if (aobj.get("freshness")) |v| {
-                if (v == .string) {
-                    if (types.TimeRange.fromStr(v.string)) |tr| req.time_range = tr;
+                if (v != .null) {
+                    const parsed_range = if (v == .string) types.TimeRange.fromStr(v.string) else null;
+                    req.time_range = parsed_range orelse {
+                        try writeBadValue(arena, out, id_val.?, "freshness", v, "day, week, month, year");
+                        return;
+                    };
                 }
             }
             if (aobj.get("engines")) |v| {
-                if (v == .array) {
-                    var elist: std.ArrayList(types.EngineId) = .empty;
-                    for (v.array.items) |it| {
-                        if (it == .string) {
-                            if (types.EngineId.fromName(it.string)) |eid| {
-                                try elist.append(arena, eid);
-                            }
-                        }
+                if (v != .null) {
+                    if (v != .array) {
+                        try writeBadValue(arena, out, id_val.?, "engines", v, "an array of: " ++ engine_names);
+                        return;
                     }
-                    req.engines = try elist.toOwnedSlice(arena);
+                    const elist = try arena.alloc(types.EngineId, v.array.items.len);
+                    for (v.array.items, elist) |it, *slot| {
+                        const eid = if (it == .string) types.EngineId.fromName(it.string) else null;
+                        slot.* = eid orelse {
+                            try writeBadValue(arena, out, id_val.?, "engines", it, engine_names);
+                            return;
+                        };
+                    }
+                    req.engines = elist;
                 }
             }
             if (aobj.get("include_domains")) |v| {
@@ -294,7 +309,7 @@ pub fn handleMessageWithGuard(
 
             var payload: std.Io.Writer.Allocating = .init(arena);
             try output.writeResponse(&payload.writer, res.response, .json, true);
-            try writeToolTextResult(out, id_val.?, payload.written(), false);
+            try writeToolTextResult(out, id_val.?, payload.written(), searchFailed(res.response));
             return;
         }
 
@@ -303,6 +318,28 @@ pub fn handleMessageWithGuard(
     }
 
     try writeRpcError(out, id_val, -32601, "Method not found");
+}
+
+/// Zero results count as an answer only when every engine that failed did so with `empty`.
+fn searchFailed(response: types.SearchResponse) bool {
+    if (response.results.len > 0) return false;
+    for (response.failures) |f| {
+        if (f.kind != .empty) return true;
+    }
+    return false;
+}
+
+fn writeBadValue(
+    arena: std.mem.Allocator,
+    out: *std.Io.Writer,
+    id: std.json.Value,
+    param: []const u8,
+    value: std.json.Value,
+    allowed: []const u8,
+) !void {
+    const shown = try std.json.Stringify.valueAlloc(arena, value, .{});
+    const msg = try std.fmt.allocPrint(arena, "Unknown value in {s}: {s}. Allowed: {s}", .{ param, shown, allowed });
+    try writeToolTextResult(out, id, msg, true);
 }
 
 fn writeToolTextResult(out: *std.Io.Writer, id: std.json.Value, text: []const u8, is_error: bool) !void {
@@ -390,4 +427,74 @@ test "MCP initialize, tools/list, and zigxng_list_engines JSON-RPC roundtrip" {
     const txt = p3.value.object.get("result").?.object.get("content").?.array.items[0].object.get("text").?.string;
     try t.expect(std.mem.indexOf(u8, txt, "startpage") != null);
     try t.expect(std.mem.indexOf(u8, txt, "google_news") != null);
+}
+
+const TestCall = struct { text: []const u8, is_error: bool };
+
+fn testSearchCall(arena: std.mem.Allocator, cfg: ServerConfig, arguments: []const u8) !TestCall {
+    var threaded = std.Io.Threaded.init(std.testing.allocator, .{});
+    defer threaded.deinit();
+    const msg = try std.fmt.allocPrint(arena, "{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{{\"name\":\"zigxng_search\",\"arguments\":{s}}}}}", .{arguments});
+    var out: std.Io.Writer.Allocating = .init(arena);
+    try handleMessage(std.testing.allocator, threaded.io(), cfg, msg, &out.writer);
+    const parsed = try std.json.parseFromSlice(std.json.Value, arena, out.written(), .{});
+    const result = parsed.value.object.get("result").?.object;
+    return .{
+        .text = result.get("content").?.array.items[0].object.get("text").?.string,
+        .is_error = if (result.get("isError")) |v| v.bool else false,
+    };
+}
+
+test "zigxng_search names an unknown engine or freshness value" {
+    const t = std.testing;
+    var arena_owner = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena_owner.deinit();
+    const arena = arena_owner.allocator();
+
+    const engine = try testSearchCall(arena, .{}, "{\"query\":\"q\",\"engines\":[\"zenn\",\"altavista\"]}");
+    try t.expect(engine.is_error);
+    try t.expect(std.mem.indexOf(u8, engine.text, "altavista") != null);
+
+    const freshness = try testSearchCall(arena, .{}, "{\"query\":\"q\",\"freshness\":\"fortnight\"}");
+    try t.expect(freshness.is_error);
+    try t.expect(std.mem.indexOf(u8, freshness.text, "fortnight") != null);
+}
+
+test "zigxng_search sets isError when engines failed, not when they found nothing" {
+    const t = std.testing;
+    var arena_owner = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena_owner.deinit();
+    const arena = arena_owner.allocator();
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    const state_dir = try std.fmt.allocPrint(arena, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+
+    // The closed local proxy port makes the engine fail without any external request.
+    const cfg: ServerConfig = .{ .state_dir = state_dir, .proxy = "http://127.0.0.1:1" };
+    const failed = try testSearchCall(arena, cfg, "{\"query\":\"q\",\"engines\":[\"zenn\"]}");
+    try t.expect(failed.is_error);
+    const body = try std.json.parseFromSlice(std.json.Value, arena, failed.text, .{});
+    try t.expect(body.value == .object);
+    try t.expect(std.mem.indexOf(u8, failed.text, "network") != null);
+
+    const empty = try testSearchCall(arena, cfg, "{\"query\":\"qzxqzxqzx\",\"engines\":[\"doc_catalog\"]}");
+    try t.expect(!empty.is_error);
+}
+
+test "tools/list describes every engine in types.all_engines" {
+    const t = std.testing;
+    var threaded = std.Io.Threaded.init(t.allocator, .{});
+    defer threaded.deinit();
+    var out: std.Io.Writer.Allocating = .init(t.allocator);
+    defer out.deinit();
+    try handleMessage(t.allocator, threaded.io(), .{}, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}", &out.writer);
+    const parsed = try std.json.parseFromSlice(std.json.Value, t.allocator, out.written(), .{});
+    defer parsed.deinit();
+    const tools = parsed.value.object.get("result").?.object.get("tools").?.array.items;
+    var buf: [32]u8 = undefined;
+    const count = try std.fmt.bufPrint(&buf, "{d} ", .{types.all_engines.len});
+    for (tools) |tool| try t.expect(std.mem.indexOf(u8, tool.object.get("description").?.string, count) != null);
+    for (types.all_engines) |eid| {
+        try t.expect(std.mem.indexOf(u8, tools[0].object.get("description").?.string, eid.name()) != null);
+    }
 }

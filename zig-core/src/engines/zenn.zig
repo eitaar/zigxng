@@ -22,7 +22,7 @@ const ZennArticle = struct {
 };
 
 const ZennResponse = struct {
-    articles: []const ZennArticle = &.{},
+    articles: []const ZennArticle,
 };
 
 pub fn search(arena: std.mem.Allocator, req: types.SearchRequest) !types.EngineOutcome {
@@ -46,6 +46,10 @@ pub fn search(arena: std.mem.Allocator, req: types.SearchRequest) !types.EngineO
         .headers = &headers,
     }) catch |err| return common.mapHttpError(.zenn, err);
 
+    return outcomeFromResponse(arena, resp, 10);
+}
+
+fn outcomeFromResponse(arena: std.mem.Allocator, resp: http.HttpResponse, limit: usize) !types.EngineOutcome {
     if (resp.status == 429) {
         return .{ .err = .{
             .engine = .zenn,
@@ -66,8 +70,16 @@ pub fn search(arena: std.mem.Allocator, req: types.SearchRequest) !types.EngineO
         } };
     }
 
-    const limit = @min(@max(req.max_results, 10), 10);
-    const items = try parseJson(arena, resp.body, limit);
+    const items = parseJson(arena, resp.body, limit) catch |err| switch (err) {
+        error.OutOfMemory => return err,
+        error.ParserBroken => return .{ .err = .{
+            .engine = .zenn,
+            .kind = .parser_broken,
+            .detail = "unexpected Zenn response shape",
+            .http_status = 200,
+            .elapsed_ms = resp.elapsed_ms,
+        } },
+    };
     if (items.len == 0) {
         return .{ .err = .{
             .engine = .zenn,
@@ -84,10 +96,13 @@ pub fn search(arena: std.mem.Allocator, req: types.SearchRequest) !types.EngineO
     } };
 }
 
-pub fn parseJson(arena: std.mem.Allocator, body: []const u8, limit: usize) ![]types.RawResult {
+pub fn parseJson(arena: std.mem.Allocator, body: []const u8, limit: usize) error{ OutOfMemory, ParserBroken }![]types.RawResult {
     const parsed = std.json.parseFromSlice(ZennResponse, arena, body, .{
         .ignore_unknown_fields = true,
-    }) catch return &.{};
+    }) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return error.ParserBroken,
+    };
 
     var out: std.ArrayList(types.RawResult) = .empty;
     for (parsed.value.articles) |art| {
@@ -146,4 +161,20 @@ test "parses Zenn search JSON and constructs absolute URLs" {
     try std.testing.expectEqualStrings("RustのTokioで非同期を理解する", items[0].title);
     try std.testing.expectEqualStrings("2025-12-12", items[0].published_date.?);
     try std.testing.expect(std.mem.indexOf(u8, items[0].content, "267") != null);
+}
+
+fn testResponse(arena: std.mem.Allocator, status: u16, body: []const u8) !http.HttpResponse {
+    return .{ .status = status, .final_url = &.{}, .body = try arena.dupe(u8, body), .elapsed_ms = 1 };
+}
+
+test "an unreadable Zenn 200 is parser_broken, an empty article list is empty" {
+    var arena_owner = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_owner.deinit();
+    const arena = arena_owner.allocator();
+    for ([_][]const u8{ "<html></html>", "{\"message\":\"x\"}" }) |body| {
+        const broken = try outcomeFromResponse(arena, try testResponse(arena, 200, body), 10);
+        try std.testing.expectEqual(types.EngineErrorKind.parser_broken, broken.err.kind);
+    }
+    const none = try outcomeFromResponse(arena, try testResponse(arena, 200, "{\"articles\":[],\"next_page\":null}"), 10);
+    try std.testing.expectEqual(types.EngineErrorKind.empty, none.err.kind);
 }
