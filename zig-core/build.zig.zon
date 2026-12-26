@@ -1,0 +1,7 @@
+.{
+    .name = .zigxng,
+    .version = "0.2.0",
+    .fingerprint = 0x5be2deb8b25b2305,
+    .minimum_zig_version = "0.17.1",
+    .paths = .{ "build.zig", "build.zig.zon", "src" },
+}

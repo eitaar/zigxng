@@ -38,8 +38,8 @@ pub fn build(b: *std.Build) void {
         .target = b.standardTargetOptions(.{ .default_target = if (optimize == .debug) .{} else portable_target }),
         .optimize = optimize,
         .strip = b.option(bool, "strip", "Drop symbols (default: all but Debug)") orelse (optimize != .debug),
-        .deps_dir = b.option([]const u8, "deps-dir", "Prebuilt C libraries (default: ~/.cache/rscr-zig-deps)") orelse
-            b.pathJoin(&.{ b.graph.environ_map.get("HOME") orelse ".", ".cache/rscr-zig-deps" }),
+        .deps_dir = b.option([]const u8, "deps-dir", "Prebuilt C libraries (default: ~/.cache/zrawl-zig-deps)") orelse
+            b.pathJoin(&.{ b.graph.environ_map.get("HOME") orelse ".", ".cache/zrawl-zig-deps" }),
     };
 
     const static = ctx.optimize != .debug;

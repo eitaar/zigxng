@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# src/shared/ は Zrawl の写しです。Zrawl 側とずれていないかを調べます。
+#   scripts/check-shared          ずれがあれば一覧を出して 1 で終わる
+#   scripts/check-shared --sync   Zrawl の版で上書きする
+# Zrawl の場所は ZRAWL_DIR で変えられます(既定は隣の zrawl)。
+set -euo pipefail
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+zrawl="${ZRAWL_DIR:-$root/../zrawl}"
+[ -d "$zrawl/src" ] || { echo "check-shared: Zrawl が見つからない: $zrawl" >&2; exit 2; }
+status=0
+for file in "$root"/zig-core/src/shared/*.zig; do
+  name="$(basename "$file")"
+  cmp -s "$file" "$zrawl/src/$name" && continue
+  if [ "${1:-}" = --sync ]; then cp "$zrawl/src/$name" "$file"; echo "更新した: $name"
+  else echo "ずれている: $name"; status=1; fi
+done
+exit "$status"

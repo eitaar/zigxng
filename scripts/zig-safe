@@ -6,7 +6,7 @@ set -euo pipefail
 ZIG_BIN="${ZIG_BIN:-$HOME/.local/bin/zig}"
 [ -x "$ZIG_BIN" ] || { echo "zig-safe: zig not found at $ZIG_BIN" >&2; exit 127; }
 
-LOCK_FILE="${ZIG_SAFE_LOCK:-/tmp/rscr-zig-build.lock}"
+LOCK_FILE="${ZIG_SAFE_LOCK:-/tmp/zigxng-zig-build.lock}"
 MEM_MAX="${ZIG_SAFE_MEM:-4G}"
 TIMEOUT_SEC="${ZIG_SAFE_TIMEOUT:-300}"
 

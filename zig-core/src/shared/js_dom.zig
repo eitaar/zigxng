@@ -1914,7 +1914,9 @@ const prelude: [:0]const u8 =
     \\  if (target.split('#')[0] === page.href.split('#')[0] && target.includes('#')) page = new URL(target);
     \\  else { left = true; N.navigate(target); }
     \\}
-    \\const location = { assign: navigate, replace: navigate, reload: noop, toString: () => page.href, ancestorOrigins: [] };
+    \\// Pages that refresh themselves every minute must not count as left. One that has just written a cookie wants to be asked for again with it.
+    \\function reload() { if (cookies.size && now < 5000) { left = true; N.navigate(page.href); } }
+    \\const location = { assign: navigate, replace: navigate, reload, toString: () => page.href, ancestorOrigins: [] };
     \\for (const k of ['href', 'protocol', 'host', 'hostname', 'port', 'pathname', 'search', 'hash'])
     \\  accessor(location, k, () => page[k], v => { const u = new URL(page); if (k === 'href') return navigate(v); u[k] = k === 'hash' ? '#' + String(v).replace(/^#/, '') : v; navigate(u.href); });
     \\accessor(location, 'origin', () => page.origin);
@@ -2461,7 +2463,7 @@ const prelude: [:0]const u8 =
     \\  fetch, XMLHttpRequest, Headers, Request, Response, FormData, URL, URLSearchParams, AbortController, AbortSignal, TextEncoder, TextDecoder, MessageChannel, MessagePort,
     \\  ReadableStream, ReadableStreamDefaultReader, WritableStream, TransformStream, TextDecoderStream, TextEncoderStream, Blob, File, FileReader, structuredClone,
     \\  indexedDB: new IDBFactory(), IDBFactory, IDBDatabase, IDBObjectStore, IDBIndex, IDBTransaction, IDBRequest, IDBOpenDBRequest, IDBKeyRange, IDBCursor, IDBCursorWithValue, IDBVersionChangeEvent,
-    \\  EventTarget, Event, ...eventClasses, Node, NodeList, HTMLCollection: NodeList, CharacterData, Text, Comment, DocumentFragment, Element, HTMLElement, ...tagClasses, SVGElement, Document, HTMLDocument,
+    \\  EventTarget, Event, ...eventClasses, Node, NodeList, HTMLCollection: NodeList, CharacterData, Text, Comment, DocumentFragment, Element, HTMLElement, ...tagClasses, SVGElement, SVGAnimatedString: class SVGAnimatedString {}, Document, HTMLDocument,
     \\  DOMTokenList, DOMParser, XMLSerializer, Storage, Window, MutationObserver, ResizeObserver, IntersectionObserver,
     \\  Image: function Image(width, height) { const el = document.createElement('img'); if (width !== undefined) el.width = width; if (height !== undefined) el.height = height; return el; },
     \\});
@@ -3277,9 +3279,9 @@ test "IndexedDB is empty, and signals time out" {
         \\  const signal = AbortSignal.timeout(5000), any = AbortSignal.any([signal]); out(signal.aborted); await new Promise(r => any.addEventListener('abort', r)); out(any.reason.name, performance.now() >= 5000);
         \\  await fetch('/x', { signal: AbortSignal.abort() }).catch(e => out(e.name));
         \\})().catch(e => out('threw', e));
-        \\out(typeof crypto.subtle, typeof Worker);
+        \\out(typeof crypto.subtle, typeof Worker, '' instanceof SVGAnimatedString);
     ,
-        \\undefined undefined
+        \\undefined undefined false
         \\0 3 versionchange
         \\true 3 true false
         \\1 undefined  0 null undefined true
@@ -3324,6 +3326,18 @@ test "which exceptions are harmless" {
         try testing.expectEqual(case[1], result.exceptions);
         try testing.expectEqual(case[2], result.has_fatal_exception);
         try testing.expectEqual(case[1] == 0, result.first_error == null);
+    }
+}
+
+test "a reload counts as leaving only right after a cookie was written" {
+    for ([_]struct { []const u8, bool }{
+        .{ "<script>document.cookie = 'pass=1'; location.reload()</script>", true },
+        .{ "<script>location.reload()</script>", false },
+        .{ "<script>document.cookie = 'pass=1'; setTimeout(() => location.reload(), 30000)</script>", false },
+    }) |case| {
+        var result = try runHtml(case[0]);
+        defer result.deinit(testing.allocator);
+        try testing.expectEqual(case[1], result.navigation != null);
     }
 }
 
