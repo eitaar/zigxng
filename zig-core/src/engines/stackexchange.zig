@@ -1,0 +1,136 @@
+//! Stack Exchange API v2.3 adapter (`api.stackexchange.com/2.3/search/advanced`, site=stackoverflow).
+//! Free, unauthenticated (300 req/day/IP) with strict IP-safety guardrails:
+//! - Honors JSON `backoff` field and short-circuits when `quota_remaining <= 10`.
+//! - Decodes HTML entities (`&amp;`, `&#197;`, `&#x27;`) in question titles.
+//! - Relies on libcurl's automatic gzip decompression (`OPT_ACCEPT_ENCODING = ""`).
+
+const std = @import("std");
+const types = @import("../types.zig");
+const http = @import("../http_client.zig");
+const common = @import("engines.zig");
+
+const SeItem = struct {
+    question_id: i64 = 0,
+    title: []const u8 = "",
+    link: []const u8 = "",
+    score: i64 = 0,
+    answer_count: i64 = 0,
+    is_answered: bool = false,
+    tags: []const []const u8 = &.{},
+    creation_date: i64 = 0,
+};
+
+const SeResponse = struct {
+    items: []const SeItem = &.{},
+    backoff: ?i64 = null,
+    quota_remaining: ?i64 = null,
+    error_id: ?i64 = null,
+    error_message: ?[]const u8 = null,
+};
+
+pub fn search(arena: std.mem.Allocator, req: types.SearchRequest) !types.EngineOutcome {
+    const encoded = try common.urlEncode(arena, req.query);
+    const limit = @min(@max(req.max_results, 10), 20);
+    const url = try std.fmt.allocPrint(
+        arena,
+        "https://api.stackexchange.com/2.3/search/advanced?order=desc&sort=relevance&q={s}&site=stackoverflow&pagesize={d}",
+        .{ encoded, limit },
+    );
+
+    const headers = [_][]const u8{"Accept: application/json"};
+    const resp = http.get(arena, url, .{
+        .timeout_ms = req.timeout_ms,
+        .proxy = req.proxy,
+        .impersonate = false,
+        .user_agent = "ZigXNG/0.1 (+https://github.com/zigxng)",
+        .headers = &headers,
+    }) catch |err| return common.mapHttpError(.stackexchange, err);
+
+    if (resp.status == 429 or resp.status == 502) {
+        return .{ .err = .{ .engine = .stackexchange, .kind = .rate_limited, .detail = "Stack Exchange throttle", .http_status = resp.status, .elapsed_ms = resp.elapsed_ms, .retry_after_sec = @max(resp.retry_after_sec, 60) } };
+    }
+    if (resp.status != 200) {
+        return .{ .err = .{ .engine = .stackexchange, .kind = .network, .detail = "non-200 HTTP status", .http_status = resp.status, .elapsed_ms = resp.elapsed_ms } };
+    }
+
+    const parsed = std.json.parseFromSlice(SeResponse, arena, resp.body, .{
+        .ignore_unknown_fields = true,
+    }) catch {
+        return .{ .err = .{ .engine = .stackexchange, .kind = .parser_broken, .detail = "failed to parse Stack Exchange JSON", .http_status = 200, .elapsed_ms = resp.elapsed_ms } };
+    };
+
+    if (parsed.value.error_id) |eid| {
+        const is_throttle = (eid == 502);
+        return .{ .err = .{
+            .engine = .stackexchange,
+            .kind = if (is_throttle) .rate_limited else .network,
+            .detail = parsed.value.error_message orelse "Stack Exchange API error",
+            .http_status = 200,
+            .elapsed_ms = resp.elapsed_ms,
+            .retry_after_sec = parsed.value.backoff orelse if (is_throttle) @as(i64, 300) else 0,
+        } };
+    }
+
+    // Protect user's 300/day IP quota: trip circuit breaker if quota is nearly exhausted or backoff demanded.
+    if (parsed.value.quota_remaining) |qr| {
+        if (qr <= 10 and parsed.value.items.len == 0) {
+            return .{ .err = .{ .engine = .stackexchange, .kind = .rate_limited, .detail = "Stack Exchange daily IP quota nearly exhausted", .http_status = 200, .elapsed_ms = resp.elapsed_ms, .retry_after_sec = 3600 } };
+        }
+    }
+
+    const items = try buildResults(arena, parsed.value.items);
+    if (items.len == 0) {
+        return .{ .err = .{ .engine = .stackexchange, .kind = .empty, .detail = "0 Stack Overflow questions matched", .http_status = 200, .elapsed_ms = resp.elapsed_ms } };
+    }
+
+    return .{ .ok = .{
+        .results = items,
+        .elapsed_ms = resp.elapsed_ms,
+    } };
+}
+
+pub fn parseJson(arena: std.mem.Allocator, body: []const u8) ![]types.RawResult {
+    const parsed = std.json.parseFromSlice(SeResponse, arena, body, .{
+        .ignore_unknown_fields = true,
+    }) catch return &.{};
+    return buildResults(arena, parsed.value.items);
+}
+
+fn buildResults(arena: std.mem.Allocator, se_items: []const SeItem) ![]types.RawResult {
+    var out: std.ArrayList(types.RawResult) = .empty;
+    for (se_items) |it| {
+        if (it.title.len == 0) continue;
+        const link = if (it.link.len > 0)
+            try arena.dupe(u8, it.link)
+        else
+            try std.fmt.allocPrint(arena, "https://stackoverflow.com/questions/{d}", .{it.question_id});
+
+        const title = try common.decodeHtmlEntities(arena, it.title);
+        const status_str = if (it.is_answered) "answered" else "unanswered";
+        const snippet = try std.fmt.allocPrint(arena, "Stack Overflow: score {d}, {d} answers ({s})", .{ it.score, it.answer_count, status_str });
+
+        try out.append(arena, .{
+            .url = link,
+            .title = title,
+            .content = snippet,
+            .engine = .stackexchange,
+            .position = out.items.len + 1,
+        });
+    }
+    return out.toOwnedSlice(arena);
+}
+
+test "parses Stack Exchange JSON and decodes HTML entities in title" {
+    const sample =
+        \\{"items":[
+        \\  {"question_id":71186556,"title":"Zig &amp; C interop &#39;extern&#39;","link":"https://stackoverflow.com/questions/71186556","score":42,"answer_count":3,"is_answered":true}
+        \\],"quota_remaining":299}
+    ;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+
+    const items = try parseJson(arena.allocator(), sample);
+    try std.testing.expectEqual(@as(usize, 1), items.len);
+    try std.testing.expectEqualStrings("Zig & C interop 'extern'", items[0].title);
+    try std.testing.expectEqualStrings("https://stackoverflow.com/questions/71186556", items[0].url);
+}

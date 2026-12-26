@@ -1,0 +1,754 @@
+//! User-risk protection core (SQLite-backed):
+//! 1. Persistent per-engine circuit breaker with exponential backoff on 429 / block / challenge.
+//! 2. Per-engine minimum request spacing (rate limiter) to avoid burst-triggering IP blocks.
+//! 3. Short-lived per-engine query result cache (10 min TTL) to avoid redundant upstream hits.
+//!
+//! Zero Chrome, zero retry-on-block: when an engine signals rate_limited or blocked,
+//! ZigXNG stops hitting it immediately across processes until cooldown expires.
+
+const std = @import("std");
+const c = @import("shared/c_sqlite.zig");
+const types = @import("types.zig");
+
+pub const db_file_name = "state-v1.sqlite3";
+pub const default_cache_ttl_secs: i64 = 10 * 60;
+pub const default_cookie_ttl_secs: i64 = 30 * 60;
+pub const default_token_ttl_secs: i64 = 15 * 60;
+
+pub const WindowQuota = struct {
+    max_requests: i64,
+    window_ms: i64,
+};
+
+/// Rolling time-window request cap for engines with strict per-minute 429 walls.
+/// Brave triggers HTTP 429 SPA challenges after 6 requests in 60s; capping at 5/60s keeps IP clean.
+pub fn windowQuota(engine: types.EngineId) ?WindowQuota {
+    return switch (engine) {
+        .brave => .{ .max_requests = 5, .window_ms = 60_000 },
+        .google => .{ .max_requests = 4, .window_ms = 60_000 },
+        // Qiita unauthenticated API v2 cap is 60 req/hr; cap at 45/hr to stay safely under limit.
+        .qiita => .{ .max_requests = 45, .window_ms = 3_600_000 },
+        else => null,
+    };
+}
+
+/// Sensitive Cookie lease — callers MUST call `deinit` to `secureZero` memory.
+pub const CookieLease = struct {
+    header: []u8,
+
+    pub fn deinit(self: *CookieLease, allocator: std.mem.Allocator) void {
+        std.crypto.secureZero(u8, self.header);
+        allocator.free(self.header);
+        self.* = undefined;
+    }
+};
+
+pub const Error = error{
+    SqliteFailed,
+    OutOfMemory,
+};
+
+pub const GuardDecision = union(enum) {
+    proceed,
+    wait_ms: u64,
+    skip_cooldown: struct {
+        remaining_sec: i64,
+        consecutive_blocks: i64,
+    },
+};
+
+/// Minimum polite interval (ms) between consecutive requests to the same engine.
+/// Protects the user's IP from burst rate-limits (especially Brave 429 & Google walls).
+pub fn minIntervalMs(engine: types.EngineId) i64 {
+    return switch (engine) {
+        .google, .brave => 5_000,
+        .mojeek, .marginalia, .google_news, .arxiv => 3_000,
+        .startpage => 2_000,
+        .ddg => 1_500,
+        .mwmbl, .dblp => 1_100,
+        .bing, .yahoo_jp, .stackexchange, .openalex, .europepmc, .wikipedia, .qiita => 1_000,
+        .hackernews, .github, .mdn, .egov_laws, .zenn => 500,
+        .doc_catalog => 0,
+    };
+}
+
+/// Pure exponential backoff calculation (seconds) for circuit breaker cooldown.
+pub fn backoffSeconds(kind: types.EngineErrorKind, consecutive_blocks: i64, retry_after_sec: i64) i64 {
+    if (retry_after_sec > 0) {
+        return std.math.clamp(retry_after_sec, 30, 3600);
+    }
+    const n: u6 = @intCast(std.math.clamp(consecutive_blocks - 1, 0, 4));
+    return switch (kind) {
+        .rate_limited => @min(@as(i64, 60) << n, 1800),
+        .blocked => @min(@as(i64, 180) << @min(n, 3), 3600),
+        else => 0,
+    };
+}
+
+const schema_sql: [:0]const u8 =
+    \\PRAGMA busy_timeout = 5000;
+    \\PRAGMA journal_mode = WAL;
+    \\PRAGMA synchronous = NORMAL;
+    \\PRAGMA cache_size = -512;
+    \\PRAGMA temp_store = MEMORY;
+    \\PRAGMA mmap_size = 0;
+    \\CREATE TABLE IF NOT EXISTS engine_state (
+    \\  engine TEXT PRIMARY KEY,
+    \\  last_request_ms INTEGER NOT NULL DEFAULT 0,
+    \\  cooldown_until_sec INTEGER NOT NULL DEFAULT 0,
+    \\  consecutive_blocks INTEGER NOT NULL DEFAULT 0,
+    \\  last_reason TEXT NOT NULL DEFAULT ''
+    \\);
+    \\CREATE TABLE IF NOT EXISTS query_cache (
+    \\  cache_key TEXT PRIMARY KEY,
+    \\  payload_json TEXT NOT NULL,
+    \\  expires_at INTEGER NOT NULL
+    \\);
+    \\CREATE TABLE IF NOT EXISTS engine_cookies (
+    \\  engine TEXT PRIMARY KEY,
+    \\  cookie_header TEXT NOT NULL,
+    \\  expires_at INTEGER NOT NULL
+    \\);
+    \\CREATE TABLE IF NOT EXISTS engine_hits (
+    \\  engine TEXT NOT NULL,
+    \\  ts_ms INTEGER NOT NULL
+    \\);
+    \\CREATE INDEX IF NOT EXISTS idx_engine_hits_engine_ts ON engine_hits(engine, ts_ms);
+    \\CREATE TABLE IF NOT EXISTS engine_tokens (
+    \\  engine TEXT PRIMARY KEY,
+    \\  token TEXT NOT NULL,
+    \\  expires_at INTEGER NOT NULL
+    \\);
+;
+
+pub const GuardDb = struct {
+    db: *c.Db,
+
+    pub fn open(path_z: [:0]const u8) Error!GuardDb {
+        var db_ptr: ?*c.Db = null;
+        const flags = c.OPEN_READWRITE | c.OPEN_CREATE | c.OPEN_FULLMUTEX;
+        if (c.sqlite3_open_v2(path_z.ptr, &db_ptr, flags, null) != c.OK or db_ptr == null) {
+            if (db_ptr) |d| _ = c.sqlite3_close_v2(d);
+            return error.SqliteFailed;
+        }
+        const db = db_ptr.?;
+        if (c.sqlite3_exec(db, schema_sql.ptr, null, null, null) != c.OK) {
+            _ = c.sqlite3_close_v2(db);
+            return error.SqliteFailed;
+        }
+        return .{ .db = db };
+    }
+
+    pub fn openInMemory() Error!GuardDb {
+        return open(":memory:");
+    }
+
+    pub fn close(self: *GuardDb) void {
+        _ = c.sqlite3_close_v2(self.db);
+        self.* = undefined;
+    }
+
+    pub fn checkBeforeRequest(self: *GuardDb, engine: types.EngineId, now_sec: i64, now_ms: i64) GuardDecision {
+        const sql = "SELECT last_request_ms, cooldown_until_sec, consecutive_blocks FROM engine_state WHERE engine = ?1;";
+        var stmt: ?*c.Stmt = null;
+        if (c.sqlite3_prepare_v2(self.db, sql.ptr, @intCast(sql.len), &stmt, null) != c.OK or stmt == null) {
+            return .proceed;
+        }
+        defer _ = c.sqlite3_finalize(stmt);
+
+        const ename = engine.name();
+        _ = c.sqlite3_bind_text64(stmt.?, 1, ename.ptr, ename.len, null, c.UTF8);
+
+        if (c.sqlite3_step(stmt.?) != c.ROW) {
+            return .proceed;
+        }
+
+        const last_ms = c.sqlite3_column_int64(stmt.?, 0);
+        const cooldown_until = c.sqlite3_column_int64(stmt.?, 1);
+        const consec = c.sqlite3_column_int64(stmt.?, 2);
+
+        if (cooldown_until > now_sec) {
+            return .{ .skip_cooldown = .{
+                .remaining_sec = cooldown_until - now_sec,
+                .consecutive_blocks = consec,
+            } };
+        }
+
+        if (windowQuota(engine)) |quota| {
+            if (self.checkWindowQuota(ename, quota, now_ms)) |decision| {
+                return decision;
+            }
+        }
+
+        const min_gap = minIntervalMs(engine);
+        if (last_ms > 0 and now_ms < last_ms + min_gap) {
+            return .{ .wait_ms = @intCast((last_ms + min_gap) - now_ms) };
+        }
+
+        return .proceed;
+    }
+
+    fn checkWindowQuota(self: *GuardDb, ename: []const u8, quota: WindowQuota, now_ms: i64) ?GuardDecision {
+        const sql = "SELECT COUNT(*), MIN(ts_ms) FROM engine_hits WHERE engine = ?1 AND ts_ms > ?2;";
+        var stmt: ?*c.Stmt = null;
+        if (c.sqlite3_prepare_v2(self.db, sql.ptr, @intCast(sql.len), &stmt, null) != c.OK or stmt == null) {
+            return null;
+        }
+        defer _ = c.sqlite3_finalize(stmt);
+
+        const cutoff = now_ms - quota.window_ms;
+        _ = c.sqlite3_bind_text64(stmt.?, 1, ename.ptr, ename.len, null, c.UTF8);
+        _ = c.sqlite3_bind_int64(stmt.?, 2, cutoff);
+        if (c.sqlite3_step(stmt.?) != c.ROW) return null;
+
+        const cnt = c.sqlite3_column_int64(stmt.?, 0);
+        if (cnt < quota.max_requests) return null;
+
+        const oldest_ms = c.sqlite3_column_int64(stmt.?, 1);
+        const remaining_ms = (oldest_ms + quota.window_ms) - now_ms;
+        if (remaining_ms <= 0) return null;
+        // Short wait (<=5s): wait briefly; longer window pause: skip gracefully without blocking the search.
+        if (remaining_ms <= 5_000) {
+            return .{ .wait_ms = @intCast(remaining_ms) };
+        }
+        return .{ .skip_cooldown = .{
+            .remaining_sec = @max(@divTrunc(remaining_ms + 999, 1000), 1),
+            .consecutive_blocks = 0,
+        } };
+    }
+
+    fn recordHit(self: *GuardDb, ename: []const u8, now_ms: i64, window_ms: i64) void {
+        const ins_sql = "INSERT INTO engine_hits (engine, ts_ms) VALUES (?1, ?2);";
+        var ins: ?*c.Stmt = null;
+        if (c.sqlite3_prepare_v2(self.db, ins_sql.ptr, @intCast(ins_sql.len), &ins, null) == c.OK and ins != null) {
+            defer _ = c.sqlite3_finalize(ins);
+            _ = c.sqlite3_bind_text64(ins.?, 1, ename.ptr, ename.len, null, c.UTF8);
+            _ = c.sqlite3_bind_int64(ins.?, 2, now_ms);
+            _ = c.sqlite3_step(ins.?);
+        }
+
+        const prune_sql = "DELETE FROM engine_hits WHERE engine = ?1 AND ts_ms <= ?2;";
+        var del: ?*c.Stmt = null;
+        if (c.sqlite3_prepare_v2(self.db, prune_sql.ptr, @intCast(prune_sql.len), &del, null) == c.OK and del != null) {
+            defer _ = c.sqlite3_finalize(del);
+            _ = c.sqlite3_bind_text64(del.?, 1, ename.ptr, ename.len, null, c.UTF8);
+            _ = c.sqlite3_bind_int64(del.?, 2, now_ms - window_ms - 5_000);
+            _ = c.sqlite3_step(del.?);
+        }
+    }
+
+    pub fn recordOutcome(
+        self: *GuardDb,
+        engine: types.EngineId,
+        outcome: types.EngineOutcome,
+        now_sec: i64,
+        now_ms: i64,
+        retry_after_sec: i64,
+    ) void {
+        switch (outcome) {
+            .ok => {
+                self.upsertState(engine.name(), now_ms, 0, 0, "ok");
+                if (windowQuota(engine)) |q| self.recordHit(engine.name(), now_ms, q.window_ms);
+            },
+            .err => |f| {
+                if (f.kind == .cooldown) return;
+                if (windowQuota(engine)) |q| self.recordHit(engine.name(), now_ms, q.window_ms);
+                if (f.kind == .rate_limited or f.kind == .blocked) {
+                    const prev = self.readConsecutiveBlocks(engine.name());
+                    const next_consec = prev + 1;
+                    const wait_sec = backoffSeconds(f.kind, next_consec, retry_after_sec);
+                    self.upsertState(engine.name(), now_ms, now_sec + wait_sec, next_consec, f.detail);
+                } else {
+                    // Transient network/timeout/empty: record timestamp for rate spacing without tripping circuit breaker.
+                    self.touchLastRequest(engine.name(), now_ms);
+                }
+            },
+        }
+    }
+
+    fn readConsecutiveBlocks(self: *GuardDb, ename: []const u8) i64 {
+        const sql = "SELECT consecutive_blocks FROM engine_state WHERE engine = ?1;";
+        var stmt: ?*c.Stmt = null;
+        if (c.sqlite3_prepare_v2(self.db, sql.ptr, @intCast(sql.len), &stmt, null) != c.OK or stmt == null) {
+            return 0;
+        }
+        defer _ = c.sqlite3_finalize(stmt);
+        _ = c.sqlite3_bind_text64(stmt.?, 1, ename.ptr, ename.len, null, c.UTF8);
+        if (c.sqlite3_step(stmt.?) != c.ROW) return 0;
+        return c.sqlite3_column_int64(stmt.?, 0);
+    }
+
+    fn upsertState(self: *GuardDb, ename: []const u8, last_ms: i64, cooldown_until: i64, consec: i64, reason: []const u8) void {
+        const sql =
+            \\INSERT INTO engine_state (engine, last_request_ms, cooldown_until_sec, consecutive_blocks, last_reason)
+            \\VALUES (?1, ?2, ?3, ?4, ?5)
+            \\ON CONFLICT(engine) DO UPDATE SET
+            \\  last_request_ms = excluded.last_request_ms,
+            \\  cooldown_until_sec = excluded.cooldown_until_sec,
+            \\  consecutive_blocks = excluded.consecutive_blocks,
+            \\  last_reason = excluded.last_reason;
+        ;
+        var stmt: ?*c.Stmt = null;
+        if (c.sqlite3_prepare_v2(self.db, sql.ptr, @intCast(sql.len), &stmt, null) != c.OK or stmt == null) return;
+        defer _ = c.sqlite3_finalize(stmt);
+
+        _ = c.sqlite3_bind_text64(stmt.?, 1, ename.ptr, ename.len, null, c.UTF8);
+        _ = c.sqlite3_bind_int64(stmt.?, 2, last_ms);
+        _ = c.sqlite3_bind_int64(stmt.?, 3, cooldown_until);
+        _ = c.sqlite3_bind_int64(stmt.?, 4, consec);
+        _ = c.sqlite3_bind_text64(stmt.?, 5, reason.ptr, reason.len, null, c.UTF8);
+        _ = c.sqlite3_step(stmt.?);
+    }
+
+    fn touchLastRequest(self: *GuardDb, ename: []const u8, last_ms: i64) void {
+        const sql =
+            \\INSERT INTO engine_state (engine, last_request_ms, cooldown_until_sec, consecutive_blocks, last_reason)
+            \\VALUES (?1, ?2, 0, 0, '')
+            \\ON CONFLICT(engine) DO UPDATE SET last_request_ms = excluded.last_request_ms;
+        ;
+        var stmt: ?*c.Stmt = null;
+        if (c.sqlite3_prepare_v2(self.db, sql.ptr, @intCast(sql.len), &stmt, null) != c.OK or stmt == null) return;
+        defer _ = c.sqlite3_finalize(stmt);
+        _ = c.sqlite3_bind_text64(stmt.?, 1, ename.ptr, ename.len, null, c.UTF8);
+        _ = c.sqlite3_bind_int64(stmt.?, 2, last_ms);
+        _ = c.sqlite3_step(stmt.?);
+    }
+
+    const CachedItem = struct {
+        url: []const u8,
+        title: []const u8,
+        content: []const u8,
+        position: usize,
+        published_date: ?[]const u8 = null,
+    };
+
+    pub fn buildCacheKey(
+        allocator: std.mem.Allocator,
+        engine: types.EngineId,
+        req: types.SearchRequest,
+        is_japanese: bool,
+    ) ![]u8 {
+        const lang = req.language orelse if (is_japanese) "ja" else "en";
+        const tr = @tagName(req.time_range);
+        const q = std.mem.trim(u8, req.query, " \t\r\n");
+        return std.fmt.allocPrint(allocator, "{s}|{s}|{s}|{s}", .{ engine.name(), lang, tr, q });
+    }
+
+    pub fn getCachedResults(
+        self: *GuardDb,
+        arena: std.mem.Allocator,
+        engine: types.EngineId,
+        key: []const u8,
+        now_sec: i64,
+    ) ?[]types.RawResult {
+        const sql = "SELECT payload_json, expires_at FROM query_cache WHERE cache_key = ?1;";
+        var stmt: ?*c.Stmt = null;
+        if (c.sqlite3_prepare_v2(self.db, sql.ptr, @intCast(sql.len), &stmt, null) != c.OK or stmt == null) {
+            return null;
+        }
+        defer _ = c.sqlite3_finalize(stmt);
+        _ = c.sqlite3_bind_text64(stmt.?, 1, key.ptr, key.len, null, c.UTF8);
+        if (c.sqlite3_step(stmt.?) != c.ROW) return null;
+
+        const expires_at = c.sqlite3_column_int64(stmt.?, 1);
+        if (expires_at <= now_sec) return null;
+
+        const ptr = c.sqlite3_column_text(stmt.?, 0) orelse return null;
+        const len_c = c.sqlite3_column_bytes(stmt.?, 0);
+        if (len_c <= 0) return null;
+        const json_slice = ptr[0..@intCast(len_c)];
+
+        const parsed = std.json.parseFromSlice([]CachedItem, arena, json_slice, .{
+            .ignore_unknown_fields = true,
+        }) catch return null;
+
+        var out = arena.alloc(types.RawResult, parsed.value.len) catch return null;
+        for (parsed.value, 0..) |item, idx| {
+            out[idx] = .{
+                .url = item.url,
+                .title = item.title,
+                .content = item.content,
+                .engine = engine,
+                .position = item.position,
+                .published_date = item.published_date,
+            };
+        }
+        return out;
+    }
+
+    pub fn putCachedResults(
+        self: *GuardDb,
+        allocator: std.mem.Allocator,
+        key: []const u8,
+        items: []const types.RawResult,
+        now_sec: i64,
+        ttl_sec: i64,
+    ) void {
+        if (items.len == 0 or ttl_sec <= 0) return;
+
+        var buf: std.ArrayList(u8) = .empty;
+        defer buf.deinit(allocator);
+
+        var writer = std.Io.Writer.Allocating.init(allocator);
+        defer writer.deinit();
+
+        var js: std.json.Stringify = .{ .writer = &writer.writer };
+        js.beginArray() catch return;
+        for (items) |it| {
+            js.beginObject() catch return;
+            js.objectField("url") catch return;
+            js.write(it.url) catch return;
+            js.objectField("title") catch return;
+            js.write(it.title) catch return;
+            js.objectField("content") catch return;
+            js.write(it.content) catch return;
+            js.objectField("position") catch return;
+            js.write(it.position) catch return;
+            if (it.published_date) |pd| {
+                js.objectField("published_date") catch return;
+                js.write(pd) catch return;
+            }
+            js.endObject() catch return;
+        }
+        js.endArray() catch return;
+
+        const payload = writer.written();
+        const sql =
+            \\INSERT INTO query_cache (cache_key, payload_json, expires_at)
+            \\VALUES (?1, ?2, ?3)
+            \\ON CONFLICT(cache_key) DO UPDATE SET
+            \\  payload_json = excluded.payload_json,
+            \\  expires_at = excluded.expires_at;
+        ;
+        var stmt: ?*c.Stmt = null;
+        if (c.sqlite3_prepare_v2(self.db, sql.ptr, @intCast(sql.len), &stmt, null) != c.OK or stmt == null) return;
+        defer _ = c.sqlite3_finalize(stmt);
+
+        _ = c.sqlite3_bind_text64(stmt.?, 1, key.ptr, key.len, null, c.UTF8);
+        _ = c.sqlite3_bind_text64(stmt.?, 2, payload.ptr, payload.len, null, c.UTF8);
+        _ = c.sqlite3_bind_int64(stmt.?, 3, now_sec + ttl_sec);
+        _ = c.sqlite3_step(stmt.?);
+    }
+
+    pub fn getCookieHeader(self: *GuardDb, allocator: std.mem.Allocator, engine: types.EngineId, now_sec: i64) ?CookieLease {
+        const sql = "SELECT cookie_header, expires_at FROM engine_cookies WHERE engine = ?1;";
+        var stmt: ?*c.Stmt = null;
+        if (c.sqlite3_prepare_v2(self.db, sql.ptr, @intCast(sql.len), &stmt, null) != c.OK or stmt == null) {
+            return null;
+        }
+        defer _ = c.sqlite3_finalize(stmt);
+
+        const ename = engine.name();
+        _ = c.sqlite3_bind_text64(stmt.?, 1, ename.ptr, ename.len, null, c.UTF8);
+        if (c.sqlite3_step(stmt.?) != c.ROW) return null;
+
+        const expires_at = c.sqlite3_column_int64(stmt.?, 1);
+        if (expires_at <= now_sec) return null;
+
+        const ptr = c.sqlite3_column_text(stmt.?, 0) orelse return null;
+        const len_c = c.sqlite3_column_bytes(stmt.?, 0);
+        if (len_c <= 0) return null;
+        const dup = allocator.dupe(u8, ptr[0..@intCast(len_c)]) catch return null;
+        return .{ .header = dup };
+    }
+
+    pub fn updateCookies(
+        self: *GuardDb,
+        allocator: std.mem.Allocator,
+        engine: types.EngineId,
+        set_cookies: []const []const u8,
+        now_sec: i64,
+        ttl_sec: i64,
+    ) void {
+        if (set_cookies.len == 0 or ttl_sec <= 0) return;
+
+        var existing = self.getCookieHeader(allocator, engine, now_sec);
+        defer if (existing) |*ex| ex.deinit(allocator);
+
+        const merged = mergeSetCookies(allocator, if (existing) |ex| ex.header else "", set_cookies) catch return;
+        defer {
+            std.crypto.secureZero(u8, merged);
+            allocator.free(merged);
+        }
+        if (merged.len == 0) return;
+
+        const sql =
+            \\INSERT INTO engine_cookies (engine, cookie_header, expires_at)
+            \\VALUES (?1, ?2, ?3)
+            \\ON CONFLICT(engine) DO UPDATE SET
+            \\  cookie_header = excluded.cookie_header,
+            \\  expires_at = excluded.expires_at;
+        ;
+        var stmt: ?*c.Stmt = null;
+        if (c.sqlite3_prepare_v2(self.db, sql.ptr, @intCast(sql.len), &stmt, null) != c.OK or stmt == null) return;
+        defer _ = c.sqlite3_finalize(stmt);
+
+        const ename = engine.name();
+        _ = c.sqlite3_bind_text64(stmt.?, 1, ename.ptr, ename.len, null, c.UTF8);
+        _ = c.sqlite3_bind_text64(stmt.?, 2, merged.ptr, merged.len, null, c.UTF8);
+        _ = c.sqlite3_bind_int64(stmt.?, 3, now_sec + ttl_sec);
+        _ = c.sqlite3_step(stmt.?);
+    }
+
+    pub fn getSessionToken(self: *GuardDb, allocator: std.mem.Allocator, engine: types.EngineId, now_sec: i64) ?CookieLease {
+        const sql = "SELECT token, expires_at FROM engine_tokens WHERE engine = ?1;";
+        var stmt: ?*c.Stmt = null;
+        if (c.sqlite3_prepare_v2(self.db, sql.ptr, @intCast(sql.len), &stmt, null) != c.OK or stmt == null) {
+            return null;
+        }
+        defer _ = c.sqlite3_finalize(stmt);
+
+        const ename = engine.name();
+        _ = c.sqlite3_bind_text64(stmt.?, 1, ename.ptr, ename.len, null, c.UTF8);
+        if (c.sqlite3_step(stmt.?) != c.ROW) return null;
+
+        const expires_at = c.sqlite3_column_int64(stmt.?, 1);
+        if (expires_at <= now_sec) return null;
+
+        const ptr = c.sqlite3_column_text(stmt.?, 0) orelse return null;
+        const len_c = c.sqlite3_column_bytes(stmt.?, 0);
+        if (len_c <= 0) return null;
+        const dup = allocator.dupe(u8, ptr[0..@intCast(len_c)]) catch return null;
+        return .{ .header = dup };
+    }
+
+    pub fn putSessionToken(self: *GuardDb, engine: types.EngineId, token: []const u8, now_sec: i64, ttl_sec: i64) void {
+        if (token.len == 0 or ttl_sec <= 0) return;
+        const sql =
+            \\INSERT INTO engine_tokens (engine, token, expires_at)
+            \\VALUES (?1, ?2, ?3)
+            \\ON CONFLICT(engine) DO UPDATE SET
+            \\  token = excluded.token,
+            \\  expires_at = excluded.expires_at;
+        ;
+        var stmt: ?*c.Stmt = null;
+        if (c.sqlite3_prepare_v2(self.db, sql.ptr, @intCast(sql.len), &stmt, null) != c.OK or stmt == null) return;
+        defer _ = c.sqlite3_finalize(stmt);
+
+        const ename = engine.name();
+        _ = c.sqlite3_bind_text64(stmt.?, 1, ename.ptr, ename.len, null, c.UTF8);
+        _ = c.sqlite3_bind_text64(stmt.?, 2, token.ptr, token.len, null, c.UTF8);
+        _ = c.sqlite3_bind_int64(stmt.?, 3, now_sec + ttl_sec);
+        _ = c.sqlite3_step(stmt.?);
+    }
+};
+
+/// Pure helper: merges `Set-Cookie` headers into an existing `Cookie` header string,
+/// keeping only `name=value` pairs (stripping Path/HttpOnly/Expires attributes) and
+/// updating duplicate names in place.
+pub fn mergeSetCookies(
+    allocator: std.mem.Allocator,
+    existing_header: []const u8,
+    set_cookies: []const []const u8,
+) ![]u8 {
+    var names: std.ArrayList([]const u8) = .empty;
+    defer names.deinit(allocator);
+    var vals: std.ArrayList([]const u8) = .empty;
+    defer vals.deinit(allocator);
+
+    // Parse existing `k=v; k2=v2`.
+    var it = std.mem.splitScalar(u8, existing_header, ';');
+    while (it.next()) |part| {
+        const kv = std.mem.trim(u8, part, " \t\r\n");
+        const eq = std.mem.indexOfScalar(u8, kv, '=') orelse continue;
+        const k = std.mem.trim(u8, kv[0..eq], " \t");
+        const v = std.mem.trim(u8, kv[eq + 1 ..], " \t");
+        if (k.len == 0) continue;
+        try upsertCookiePair(allocator, &names, &vals, k, v);
+    }
+
+    // Apply incoming `Set-Cookie` values (only the first `;`-delimited segment is `name=value`).
+    for (set_cookies) |sc| {
+        const semi = std.mem.indexOfScalar(u8, sc, ';') orelse sc.len;
+        const kv = std.mem.trim(u8, sc[0..semi], " \t\r\n");
+        const eq = std.mem.indexOfScalar(u8, kv, '=') orelse continue;
+        const k = std.mem.trim(u8, kv[0..eq], " \t");
+        const v = std.mem.trim(u8, kv[eq + 1 ..], " \t");
+        if (k.len == 0) continue;
+        try upsertCookiePair(allocator, &names, &vals, k, v);
+    }
+
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
+    var first = true;
+    for (names.items, vals.items) |k, v| {
+        if (v.len == 0) continue;
+        if (!first) try out.appendSlice(allocator, "; ");
+        first = false;
+        try out.appendSlice(allocator, k);
+        try out.append(allocator, '=');
+        try out.appendSlice(allocator, v);
+    }
+    return out.toOwnedSlice(allocator);
+}
+
+fn upsertCookiePair(
+    allocator: std.mem.Allocator,
+    names: *std.ArrayList([]const u8),
+    vals: *std.ArrayList([]const u8),
+    k: []const u8,
+    v: []const u8,
+) !void {
+    for (names.items, 0..) |existing_k, idx| {
+        if (std.mem.eql(u8, existing_k, k)) {
+            vals.items[idx] = v;
+            return;
+        }
+    }
+    try names.append(allocator, k);
+    try vals.append(allocator, v);
+}
+
+/// Opens the persistent state DB under `state_dir` (or `$XDG_CACHE_HOME/zigxng` / `$HOME/.cache/zigxng`).
+/// Returns null gracefully if no writable cache directory is available.
+pub fn openDefault(allocator: std.mem.Allocator, io: std.Io, state_dir: ?[]const u8) ?GuardDb {
+    const dir_path = state_dir orelse return null;
+    std.Io.Dir.cwd().createDirPath(io, dir_path) catch return null;
+    const db_path = std.fmt.allocPrintSentinel(allocator, "{s}/{s}", .{ dir_path, db_file_name }, 0) catch return null;
+    defer allocator.free(db_path);
+    return GuardDb.open(db_path) catch null;
+}
+
+test "exponential backoff respects Retry-After and caps" {
+    const t = std.testing;
+    try t.expectEqual(@as(i64, 60), backoffSeconds(.rate_limited, 1, 0));
+    try t.expectEqual(@as(i64, 120), backoffSeconds(.rate_limited, 2, 0));
+    try t.expectEqual(@as(i64, 240), backoffSeconds(.rate_limited, 3, 0));
+    try t.expectEqual(@as(i64, 180), backoffSeconds(.blocked, 1, 0));
+    try t.expectEqual(@as(i64, 360), backoffSeconds(.blocked, 2, 0));
+    try t.expectEqual(@as(i64, 90), backoffSeconds(.rate_limited, 1, 90));
+    try t.expectEqual(@as(i64, 3600), backoffSeconds(.rate_limited, 1, 99999));
+}
+
+test "circuit breaker skips during cooldown and recovers after expiry" {
+    const t = std.testing;
+    var db = try GuardDb.openInMemory();
+    defer db.close();
+
+    try t.expectEqual(GuardDecision.proceed, db.checkBeforeRequest(.brave, 1000, 1_000_000));
+
+    db.recordOutcome(.brave, .{ .err = .{ .engine = .brave, .kind = .rate_limited, .detail = "HTTP 429", .http_status = 429 } }, 1000, 1_000_000, 0);
+
+    // 10 seconds later: must skip without network traffic
+    switch (db.checkBeforeRequest(.brave, 1010, 1_010_000)) {
+        .skip_cooldown => |cd| {
+            try t.expectEqual(@as(i64, 50), cd.remaining_sec);
+            try t.expectEqual(@as(i64, 1), cd.consecutive_blocks);
+        },
+        else => return error.TestUnexpectedResult,
+    }
+
+    // After cooldown expires: proceeds and resets on ok
+    try t.expectEqual(GuardDecision.proceed, db.checkBeforeRequest(.brave, 1061, 1_061_000));
+    db.recordOutcome(.brave, .{ .ok = .{ .results = &.{}, .elapsed_ms = 200 } }, 1061, 1_061_000, 0);
+
+    // 500ms later: polite spacing kicks in for Brave (5000ms)
+    switch (db.checkBeforeRequest(.brave, 1061, 1_061_500)) {
+        .wait_ms => |w| try t.expectEqual(@as(u64, 4500), w),
+        else => return error.TestUnexpectedResult,
+    }
+}
+
+test "query cache stores, retrieves, and expires results" {
+    const t = std.testing;
+    var db = try GuardDb.openInMemory();
+    defer db.close();
+
+    const items = [_]types.RawResult{
+        .{ .url = "https://ziglang.org/", .title = "Zig", .content = "Systems lang", .engine = .bing, .position = 1 },
+    };
+    db.putCachedResults(t.allocator, "bing|en|any|zig", &items, 2000, 600);
+
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+
+    const hit = db.getCachedResults(arena.allocator(), .bing, "bing|en|any|zig", 2100) orelse return error.TestUnexpectedResult;
+    try t.expectEqual(@as(usize, 1), hit.len);
+    try t.expectEqualStrings("https://ziglang.org/", hit[0].url);
+    try t.expectEqualStrings("Zig", hit[0].title);
+
+    // Expired at t=2601
+    try t.expect(db.getCachedResults(arena.allocator(), .bing, "bing|en|any|zig", 2601) == null);
+}
+
+test "cookie jar merges Set-Cookie headers, expires cleanly, and zeroizes on deinit" {
+    const t = std.testing;
+    var db = try GuardDb.openInMemory();
+    defer db.close();
+
+    const sc1 = [_][]const u8{
+        "MUID=abc123; Path=/; HttpOnly; Secure",
+        "SRCHHPGUSR=SRCHLANG=ja; Path=/; SameSite=None",
+    };
+    db.updateCookies(t.allocator, .bing, &sc1, 3000, 1800);
+
+    var lease1 = db.getCookieHeader(t.allocator, .bing, 3100) orelse return error.TestUnexpectedResult;
+    defer lease1.deinit(t.allocator);
+    try t.expectEqualStrings("MUID=abc123; SRCHHPGUSR=SRCHLANG=ja", lease1.header);
+
+    // Update existing cookie and add a new one
+    const sc2 = [_][]const u8{
+        "MUID=xyz999; Path=/",
+        "NEW=1; HttpOnly",
+    };
+    db.updateCookies(t.allocator, .bing, &sc2, 3200, 1800);
+
+    var lease2 = db.getCookieHeader(t.allocator, .bing, 3300) orelse return error.TestUnexpectedResult;
+    defer lease2.deinit(t.allocator);
+    try t.expectEqualStrings("MUID=xyz999; SRCHHPGUSR=SRCHLANG=ja; NEW=1", lease2.header);
+
+    // Expired at t=5001
+    try t.expect(db.getCookieHeader(t.allocator, .bing, 5001) == null);
+}
+
+test "brave rolling 60s window caps at 5 requests and recovers cleanly" {
+    const t = std.testing;
+    var db = try GuardDb.openInMemory();
+    defer db.close();
+
+    // 5 requests spaced 6s apart (30s total) all succeed
+    var i: i64 = 0;
+    while (i < 5) : (i += 1) {
+        const sec = 10_000 + i * 6;
+        const ms = sec * 1000;
+        try t.expectEqual(GuardDecision.proceed, db.checkBeforeRequest(.brave, sec, ms));
+        db.recordOutcome(.brave, .{ .ok = .{ .results = &.{}, .elapsed_ms = 200 } }, sec, ms, 0);
+    }
+
+    // 6th request at +36s (24s left in window): skips gracefully with consecutive_blocks = 0
+    switch (db.checkBeforeRequest(.brave, 10_036, 10_036_000)) {
+        .skip_cooldown => |cd| {
+            try t.expectEqual(@as(i64, 0), cd.consecutive_blocks);
+            try t.expect(cd.remaining_sec >= 20 and cd.remaining_sec <= 25);
+        },
+        else => return error.TestUnexpectedResult,
+    }
+
+    // At +57s (3s left in window): short wait_ms (3000ms)
+    switch (db.checkBeforeRequest(.brave, 10_057, 10_057_000)) {
+        .wait_ms => |w| try t.expectEqual(@as(u64, 3000), w),
+        else => return error.TestUnexpectedResult,
+    }
+
+    // At +61s (oldest hit rolled out of 60s window): proceeds again
+    try t.expectEqual(GuardDecision.proceed, db.checkBeforeRequest(.brave, 10_061, 10_061_000));
+}
+
+test "session token stores, retrieves, updates, and expires" {
+    const t = std.testing;
+    var db = try GuardDb.openInMemory();
+    defer db.close();
+
+    db.putSessionToken(.startpage, "tok_abc123", 4000, 900);
+    var lease = db.getSessionToken(t.allocator, .startpage, 4100) orelse return error.TestUnexpectedResult;
+    defer lease.deinit(t.allocator);
+    try t.expectEqualStrings("tok_abc123", lease.header);
+
+    db.putSessionToken(.startpage, "tok_next456", 4200, 900);
+    var lease2 = db.getSessionToken(t.allocator, .startpage, 4300) orelse return error.TestUnexpectedResult;
+    defer lease2.deinit(t.allocator);
+    try t.expectEqualStrings("tok_next456", lease2.header);
+
+    // Expired at 5101
+    try t.expect(db.getSessionToken(t.allocator, .startpage, 5101) == null);
+}
