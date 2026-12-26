@@ -136,6 +136,14 @@ const WorkerSlot = struct {
     arena_owner: ?std.heap.ArenaAllocator = null,
     outcome: types.EngineOutcome = .{ .err = .{ .engine = .wikipedia, .kind = .network, .detail = "not run" } },
 
+    /// How long the search may be held up by the spacing of one engine.
+    fn maxWaitMs(self: *const WorkerSlot) u64 {
+        if (self.req.engines.len > 0) return 60_000; // Asked for by name, so wait for it.
+        // The only general web engine that Japanese searches ask first. Agents often search four at a time.
+        if (self.engine == .yahoo_jp) return 3_000;
+        return 1_200;
+    }
+
     fn run(self: *WorkerSlot) void {
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         const alloc = arena.allocator();
@@ -162,22 +170,18 @@ const WorkerSlot = struct {
                     }
                 }
 
-                switch (db.checkBeforeRequest(self.engine, t0.sec, t0.ms)) {
+                switch (db.reserve(self.engine, t0.sec, t0.ms, self.maxWaitMs())) {
                     .proceed => {},
-                    .wait_ms => |w| {
-                        // In multi-engine auto-routed searches, don't stall the entire batch for >1.2s
-                        // waiting on one engine's polite spacing (explicit single-engine calls still wait).
-                        if (self.req.engines.len == 0 and w > 1_200) {
-                            const detail = std.fmt.allocPrint(alloc, "polite spacing skip ({d}ms wait)", .{w}) catch "polite spacing skip";
-                            self.outcome = .{ .err = .{
-                                .engine = self.engine,
-                                .kind = .cooldown,
-                                .detail = detail,
-                            } };
-                            self.arena_owner = arena;
-                            return;
-                        }
-                        std.Io.sleep(self.io, .fromMilliseconds(@intCast(w)), .awake) catch {};
+                    .wait_ms => |w| std.Io.sleep(self.io, .fromMilliseconds(@intCast(w)), .awake) catch {},
+                    .skip_spacing => |w| {
+                        const detail = std.fmt.allocPrint(alloc, "polite spacing skip ({d}ms wait)", .{w}) catch "polite spacing skip";
+                        self.outcome = .{ .err = .{
+                            .engine = self.engine,
+                            .kind = .cooldown,
+                            .detail = detail,
+                        } };
+                        self.arena_owner = arena;
+                        return;
                     },
                     .skip_cooldown => |cd| {
                         const detail = std.fmt.allocPrint(alloc, "cooldown active ({d}s remaining, blocks={d})", .{ cd.remaining_sec, cd.consecutive_blocks }) catch "cooldown active";

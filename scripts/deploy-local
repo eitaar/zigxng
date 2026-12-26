@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# ZigXNG と Zrawl をリリース版でビルドし、手元のリサーチスタックに置く。
+# 今あるほかのコマンド(rustxng、rustscrapling など)には触れない。
+#   scripts/deploy-local            両方を置く
+#   scripts/deploy-local zigxng     片方だけを置く
+# 前の版は <名前>.bak に残る。戻すときは <名前>.bak を <名前> に置く。
+# 環境変数: STACK_BIN(既定 ~/services/research-stack/bin)、ZRAWL_DIR(既定は隣の zrawl)
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+zrawl="$(cd "${ZRAWL_DIR:-$root/../zrawl}" && pwd)"
+bin="${STACK_BIN:-$HOME/services/research-stack/bin}"
+[ -d "$bin" ] || { echo "deploy-local: 置き場所がない: $bin" >&2; exit 1; }
+
+deploy() { # 名前 リポジトリ ビルドする場所
+  local name="$1" repo="$2" dir="$3" commit
+  # どのコミットの版かを後から言えるように、変更の残る状態では置かない。
+  [ -z "$(git -C "$repo" status --porcelain)" ] || { echo "deploy-local: $name にコミットしていない変更がある" >&2; exit 1; }
+  commit="$(git -C "$repo" rev-parse --short HEAD)"
+  (cd "$dir" && env -u LD_PRELOAD "$repo/scripts/zig-safe" build -Doptimize=ReleaseFast)
+  "$dir/zig-out/bin/$name" --help >/dev/null
+  install -m 755 "$dir/zig-out/bin/$name" "$bin/.$name.new"
+  if [ -e "$bin/$name" ]; then
+    cp -p "$bin/$name" "$bin/$name.bak"
+    cp -p "$bin/$name.VERSION" "$bin/$name.bak.VERSION" 2>/dev/null || true
+  fi
+  mv "$bin/.$name.new" "$bin/$name"
+  printf '%s %s 配備\nsha256 %s\n' "$commit" "$(date +%F)" "$(sha256sum "$bin/$name" | cut -d' ' -f1)" > "$bin/$name.VERSION"
+  echo "置いた: $bin/$name ($commit)"
+}
+
+case "${1:-all}" in
+  all) deploy zigxng "$root" "$root/zig-core"; deploy zrawl "$zrawl" "$zrawl" ;;
+  zigxng) deploy zigxng "$root" "$root/zig-core" ;;
+  zrawl) deploy zrawl "$zrawl" "$zrawl" ;;
+  *) echo "使い方: scripts/deploy-local [zigxng|zrawl]" >&2; exit 2 ;;
+esac

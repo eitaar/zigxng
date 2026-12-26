@@ -43,14 +43,22 @@ pub const CookieLease = struct {
     }
 };
 
+extern "c" fn sqlite3_db_mutex(db: *c.Db) ?*anyopaque;
+extern "c" fn sqlite3_mutex_enter(mutex: ?*anyopaque) void;
+extern "c" fn sqlite3_mutex_leave(mutex: ?*anyopaque) void;
+
 pub const Error = error{
     SqliteFailed,
     OutOfMemory,
 };
 
 pub const GuardDecision = union(enum) {
+    /// The request is booked and may be sent now.
     proceed,
+    /// The request is booked for this many milliseconds from now.
     wait_ms: u64,
+    /// Not booked: the next free slot is further away than the caller wants to wait.
+    skip_spacing: u64,
     skip_cooldown: struct {
         remaining_sec: i64,
         consecutive_blocks: i64,
@@ -148,7 +156,31 @@ pub const GuardDb = struct {
         self.* = undefined;
     }
 
-    pub fn checkBeforeRequest(self: *GuardDb, engine: types.EngineId, now_sec: i64, now_ms: i64) GuardDecision {
+    /// Books the next slot of the engine before anything is sent. The time used to be recorded only after
+    /// the answer, so searches running at the same time all saw a free engine and hit it together.
+    /// The transaction covers other processes, the mutex covers threads that share this connection.
+    pub fn reserve(self: *GuardDb, engine: types.EngineId, now_sec: i64, now_ms: i64, max_wait_ms: u64) GuardDecision {
+        const mutex = sqlite3_db_mutex(self.db);
+        sqlite3_mutex_enter(mutex);
+        defer sqlite3_mutex_leave(mutex);
+        const locked = c.sqlite3_exec(self.db, "BEGIN IMMEDIATE;", null, null, null) == c.OK;
+        defer if (locked) {
+            _ = c.sqlite3_exec(self.db, "COMMIT;", null, null, null);
+        };
+
+        const decision = self.checkBeforeRequest(engine, now_sec, now_ms);
+        const wait: u64 = switch (decision) {
+            .proceed => 0,
+            .wait_ms => |w| if (w > max_wait_ms) return .{ .skip_spacing = w } else w,
+            .skip_cooldown, .skip_spacing => return decision,
+        };
+        const slot_ms = now_ms + @as(i64, @intCast(wait));
+        self.touchLastRequest(engine.name(), slot_ms);
+        if (windowQuota(engine)) |q| self.recordHit(engine.name(), slot_ms, q.window_ms);
+        return decision;
+    }
+
+    fn checkBeforeRequest(self: *GuardDb, engine: types.EngineId, now_sec: i64, now_ms: i64) GuardDecision {
         const sql = "SELECT last_request_ms, cooldown_until_sec, consecutive_blocks FROM engine_state WHERE engine = ?1;";
         var stmt: ?*c.Stmt = null;
         if (c.sqlite3_prepare_v2(self.db, sql.ptr, @intCast(sql.len), &stmt, null) != c.OK or stmt == null) {
@@ -247,12 +279,11 @@ pub const GuardDb = struct {
     ) void {
         switch (outcome) {
             .ok => {
-                self.upsertState(engine.name(), now_ms, 0, 0, "ok");
-                if (windowQuota(engine)) |q| self.recordHit(engine.name(), now_ms, q.window_ms);
+                self.touchLastRequest(engine.name(), now_ms);
+                self.markHealthy(engine.name(), now_sec);
             },
             .err => |f| {
-                if (f.kind == .cooldown) return;
-                if (windowQuota(engine)) |q| self.recordHit(engine.name(), now_ms, q.window_ms);
+                if (f.kind == .cooldown or f.kind == .unsupported) return;
                 if (f.kind == .rate_limited or f.kind == .blocked) {
                     const prev = self.readConsecutiveBlocks(engine.name());
                     const next_consec = prev + 1;
@@ -283,7 +314,7 @@ pub const GuardDb = struct {
             \\INSERT INTO engine_state (engine, last_request_ms, cooldown_until_sec, consecutive_blocks, last_reason)
             \\VALUES (?1, ?2, ?3, ?4, ?5)
             \\ON CONFLICT(engine) DO UPDATE SET
-            \\  last_request_ms = excluded.last_request_ms,
+            \\  last_request_ms = max(last_request_ms, excluded.last_request_ms),
             \\  cooldown_until_sec = excluded.cooldown_until_sec,
             \\  consecutive_blocks = excluded.consecutive_blocks,
             \\  last_reason = excluded.last_reason;
@@ -300,11 +331,26 @@ pub const GuardDb = struct {
         _ = c.sqlite3_step(stmt.?);
     }
 
+    /// An answer that was already on its way must not end a cooldown that another request has just started.
+    fn markHealthy(self: *GuardDb, ename: []const u8, now_sec: i64) void {
+        const sql =
+            \\UPDATE engine_state SET cooldown_until_sec = 0, consecutive_blocks = 0, last_reason = 'ok'
+            \\WHERE engine = ?1 AND cooldown_until_sec <= ?2;
+        ;
+        var stmt: ?*c.Stmt = null;
+        if (c.sqlite3_prepare_v2(self.db, sql.ptr, @intCast(sql.len), &stmt, null) != c.OK or stmt == null) return;
+        defer _ = c.sqlite3_finalize(stmt);
+        _ = c.sqlite3_bind_text64(stmt.?, 1, ename.ptr, ename.len, null, c.UTF8);
+        _ = c.sqlite3_bind_int64(stmt.?, 2, now_sec);
+        _ = c.sqlite3_step(stmt.?);
+    }
+
+    /// Never moves back, because a later slot may be booked already.
     fn touchLastRequest(self: *GuardDb, ename: []const u8, last_ms: i64) void {
         const sql =
             \\INSERT INTO engine_state (engine, last_request_ms, cooldown_until_sec, consecutive_blocks, last_reason)
             \\VALUES (?1, ?2, 0, 0, '')
-            \\ON CONFLICT(engine) DO UPDATE SET last_request_ms = excluded.last_request_ms;
+            \\ON CONFLICT(engine) DO UPDATE SET last_request_ms = max(last_request_ms, excluded.last_request_ms);
         ;
         var stmt: ?*c.Stmt = null;
         if (c.sqlite3_prepare_v2(self.db, sql.ptr, @intCast(sql.len), &stmt, null) != c.OK or stmt == null) return;
@@ -625,12 +671,12 @@ test "circuit breaker skips during cooldown and recovers after expiry" {
     var db = try GuardDb.openInMemory();
     defer db.close();
 
-    try t.expectEqual(GuardDecision.proceed, db.checkBeforeRequest(.brave, 1000, 1_000_000));
+    try t.expectEqual(GuardDecision.proceed, db.reserve(.brave, 1000, 1_000_000, 10_000));
 
     db.recordOutcome(.brave, .{ .err = .{ .engine = .brave, .kind = .rate_limited, .detail = "HTTP 429", .http_status = 429 } }, 1000, 1_000_000, 0);
 
     // 10 seconds later: must skip without network traffic
-    switch (db.checkBeforeRequest(.brave, 1010, 1_010_000)) {
+    switch (db.reserve(.brave, 1010, 1_010_000, 10_000)) {
         .skip_cooldown => |cd| {
             try t.expectEqual(@as(i64, 50), cd.remaining_sec);
             try t.expectEqual(@as(i64, 1), cd.consecutive_blocks);
@@ -639,11 +685,11 @@ test "circuit breaker skips during cooldown and recovers after expiry" {
     }
 
     // After cooldown expires: proceeds and resets on ok
-    try t.expectEqual(GuardDecision.proceed, db.checkBeforeRequest(.brave, 1061, 1_061_000));
+    try t.expectEqual(GuardDecision.proceed, db.reserve(.brave, 1061, 1_061_000, 10_000));
     db.recordOutcome(.brave, .{ .ok = .{ .results = &.{}, .elapsed_ms = 200 } }, 1061, 1_061_000, 0);
 
     // 500ms later: polite spacing kicks in for Brave (5000ms)
-    switch (db.checkBeforeRequest(.brave, 1061, 1_061_500)) {
+    switch (db.reserve(.brave, 1061, 1_061_500, 10_000)) {
         .wait_ms => |w| try t.expectEqual(@as(u64, 4500), w),
         else => return error.TestUnexpectedResult,
     }
@@ -711,12 +757,12 @@ test "brave rolling 60s window caps at 5 requests and recovers cleanly" {
     while (i < 5) : (i += 1) {
         const sec = 10_000 + i * 6;
         const ms = sec * 1000;
-        try t.expectEqual(GuardDecision.proceed, db.checkBeforeRequest(.brave, sec, ms));
+        try t.expectEqual(GuardDecision.proceed, db.reserve(.brave, sec, ms, 10_000));
         db.recordOutcome(.brave, .{ .ok = .{ .results = &.{}, .elapsed_ms = 200 } }, sec, ms, 0);
     }
 
     // 6th request at +36s (24s left in window): skips gracefully with consecutive_blocks = 0
-    switch (db.checkBeforeRequest(.brave, 10_036, 10_036_000)) {
+    switch (db.reserve(.brave, 10_036, 10_036_000, 10_000)) {
         .skip_cooldown => |cd| {
             try t.expectEqual(@as(i64, 0), cd.consecutive_blocks);
             try t.expect(cd.remaining_sec >= 20 and cd.remaining_sec <= 25);
@@ -725,13 +771,13 @@ test "brave rolling 60s window caps at 5 requests and recovers cleanly" {
     }
 
     // At +57s (3s left in window): short wait_ms (3000ms)
-    switch (db.checkBeforeRequest(.brave, 10_057, 10_057_000)) {
-        .wait_ms => |w| try t.expectEqual(@as(u64, 3000), w),
+    switch (db.reserve(.brave, 10_057, 10_057_000, 0)) {
+        .skip_spacing => |w| try t.expectEqual(@as(u64, 3000), w),
         else => return error.TestUnexpectedResult,
     }
 
     // At +61s (oldest hit rolled out of 60s window): proceeds again
-    try t.expectEqual(GuardDecision.proceed, db.checkBeforeRequest(.brave, 10_061, 10_061_000));
+    try t.expectEqual(GuardDecision.proceed, db.reserve(.brave, 10_061, 10_061_000, 10_000));
 }
 
 test "session token stores, retrieves, updates, and expires" {
@@ -751,4 +797,50 @@ test "session token stores, retrieves, updates, and expires" {
 
     // Expired at 5101
     try t.expect(db.getSessionToken(t.allocator, .startpage, 5101) == null);
+}
+
+test "searches at the same time get separate slots, and a refused one takes none" {
+    const t = std.testing;
+    var db = try GuardDb.openInMemory();
+    defer db.close();
+
+    // Nothing has answered yet, so only the bookings can keep these apart.
+    try t.expectEqual(GuardDecision.proceed, db.reserve(.yahoo_jp, 100, 100_000, 3_000));
+    try t.expectEqual(GuardDecision{ .wait_ms = 1_000 }, db.reserve(.yahoo_jp, 100, 100_000, 3_000));
+    try t.expectEqual(GuardDecision{ .wait_ms = 2_000 }, db.reserve(.yahoo_jp, 100, 100_000, 3_000));
+    try t.expectEqual(GuardDecision{ .skip_spacing = 3_000 }, db.reserve(.yahoo_jp, 100, 100_000, 1_200));
+
+    // The first answer arrives before the later slots and must not free them.
+    db.recordOutcome(.yahoo_jp, .{ .ok = .{ .results = &.{}, .elapsed_ms = 500 } }, 100, 100_500, 0);
+    try t.expectEqual(GuardDecision{ .wait_ms = 2_500 }, db.reserve(.yahoo_jp, 100, 100_500, 3_000));
+}
+
+test "a late answer does not end a cooldown" {
+    const t = std.testing;
+    var db = try GuardDb.openInMemory();
+    defer db.close();
+    db.recordOutcome(.brave, .{ .err = .{ .engine = .brave, .kind = .rate_limited, .detail = "HTTP 429" } }, 1000, 1_000_000, 0);
+    db.recordOutcome(.brave, .{ .ok = .{ .results = &.{}, .elapsed_ms = 900 } }, 1001, 1_001_000, 0);
+    try t.expect(db.reserve(.brave, 1002, 1_002_000, 10_000) == .skip_cooldown);
+}
+
+test "threads sharing one connection never book the same slot" {
+    const t = std.testing;
+    var db = try GuardDb.openInMemory();
+    defer db.close();
+    const Booker = struct {
+        fn run(shared: *GuardDb, waits: *u64) void {
+            waits.* = switch (shared.reserve(.yahoo_jp, 100, 100_000, 60_000)) {
+                .proceed => 0,
+                .wait_ms => |w| w,
+                else => std.math.maxInt(u64),
+            };
+        }
+    };
+    var waits: [8]u64 = undefined;
+    var threads: [8]std.Thread = undefined;
+    for (&threads, &waits) |*thread, *wait| thread.* = try std.Thread.spawn(.{}, Booker.run, .{ &db, wait });
+    for (threads) |thread| thread.join();
+    std.mem.sort(u64, &waits, {}, std.sort.asc(u64));
+    for (waits, 0..) |wait, i| try t.expectEqual(@as(u64, i * 1_000), wait);
 }

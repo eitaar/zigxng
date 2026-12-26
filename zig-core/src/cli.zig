@@ -306,7 +306,17 @@ test "parses search flags and joins multi-word query" {
     defer arena.deinit();
 
     const argv = [_][]const u8{
-        "search", "確定申告", "医療費控除", "--urls-only", "--max-results", "5", "--max-chars", "2000", "--engines", "yahoo_jp,brave", "--no-cache",
+        "search",
+        "確定申告",
+        "医療費控除",
+        "--urls-only",
+        "--max-results",
+        "5",
+        "--max-chars",
+        "2000",
+        "--engines",
+        "yahoo_jp,brave",
+        "--no-cache",
     };
     const cmd = try parse(arena.allocator(), &argv, null, null, null, null);
     try std.testing.expect(cmd == .search);

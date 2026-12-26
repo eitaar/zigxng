@@ -258,7 +258,7 @@ const Server = struct {
         const message = try std.fmt.allocPrint(
             arena,
             "HTTP/1.1 {d} {s}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {d}\r\n{s}Connection: close\r\n\r\n{s}",
-            .{ @intFromEnum(status), status.phrase() orelse "", body.len, allow, if (head_only) "" else body },
+            .{ @backingInt(status), status.phrase() orelse "", body.len, allow, if (head_only) "" else body },
         );
         const deadline = nowMs(self.io) + write_deadline_ms;
         var rest: []const u8 = message;

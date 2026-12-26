@@ -118,10 +118,13 @@ fn runCheckEngines(
 
         var skipped_detail: ?[]const u8 = null;
         if (guard_db_opt) |*db| {
-            switch (db.checkBeforeRequest(eid, now_sec, now_ms)) {
+            switch (db.reserve(eid, now_sec, now_ms, 10_000)) {
                 .proceed => {},
                 .wait_ms => |w| {
                     std.Io.sleep(io, .fromMilliseconds(@intCast(w)), .awake) catch {};
+                },
+                .skip_spacing => |w| {
+                    skipped_detail = try std.fmt.allocPrint(arena, "polite spacing skip ({d}ms wait)", .{w});
                 },
                 .skip_cooldown => |cd| {
                     skipped_detail = try std.fmt.allocPrint(arena, "cooldown ({d}s remaining, blocks={d})", .{ cd.remaining_sec, cd.consecutive_blocks });
