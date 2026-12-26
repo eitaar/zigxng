@@ -6,6 +6,10 @@ const types = @import("../types.zig");
 const http = @import("../http_client.zig");
 const common = @import("engines.zig");
 
+/// Each item carries the whole article twice (`body` and `rendered_body`). One long article
+/// was measured at 1.4 MB, so 8 items can exceed the client's default 2 MiB cap.
+const max_body_bytes = 8 * 1024 * 1024;
+
 const QiitaTag = struct {
     name: []const u8 = "",
 };
@@ -36,8 +40,13 @@ pub fn search(arena: std.mem.Allocator, req: types.SearchRequest) !types.EngineO
         .impersonate = false,
         .user_agent = "ZigXNG/0.1 (+https://github.com/zigxng)",
         .headers = &headers,
+        .max_body_bytes = max_body_bytes,
     }) catch |err| return common.mapHttpError(.qiita, err);
 
+    return outcomeFromResponse(arena, resp, per_page);
+}
+
+fn outcomeFromResponse(arena: std.mem.Allocator, resp: http.HttpResponse, limit: usize) !types.EngineOutcome {
     if (resp.status == 429 or resp.status == 403) {
         return .{ .err = .{
             .engine = .qiita,
@@ -58,7 +67,16 @@ pub fn search(arena: std.mem.Allocator, req: types.SearchRequest) !types.EngineO
         } };
     }
 
-    const items = try parseJson(arena, resp.body, per_page);
+    const items = parseJson(arena, resp.body, limit) catch |err| switch (err) {
+        error.OutOfMemory => return err,
+        error.ParserBroken => return .{ .err = .{
+            .engine = .qiita,
+            .kind = .parser_broken,
+            .detail = "unexpected Qiita response shape",
+            .http_status = 200,
+            .elapsed_ms = resp.elapsed_ms,
+        } },
+    };
     if (items.len == 0) {
         return .{ .err = .{
             .engine = .qiita,
@@ -75,10 +93,13 @@ pub fn search(arena: std.mem.Allocator, req: types.SearchRequest) !types.EngineO
     } };
 }
 
-pub fn parseJson(arena: std.mem.Allocator, body: []const u8, limit: usize) ![]types.RawResult {
+pub fn parseJson(arena: std.mem.Allocator, body: []const u8, limit: usize) error{ OutOfMemory, ParserBroken }![]types.RawResult {
     const parsed = std.json.parseFromSlice([]const QiitaItem, arena, body, .{
         .ignore_unknown_fields = true,
-    }) catch return &.{};
+    }) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return error.ParserBroken,
+    };
 
     var out: std.ArrayList(types.RawResult) = .empty;
     for (parsed.value) |it| {
@@ -120,7 +141,7 @@ fn buildSnippet(arena: std.mem.Allocator, it: QiitaItem) ![]u8 {
     }
 
     // Extract clean plain-text excerpt from markdown body (UTF-8 safe truncation ~220 bytes).
-    const collapsed = try common.collapseWhitespace(arena, it.body);
+    const collapsed = try common.collapseWhitespace(arena, truncateUtf8(it.body, 4096));
     const trimmed = std.mem.trimStart(u8, collapsed, "#*>-` ");
     const excerpt = truncateUtf8(trimmed, 220);
     if (excerpt.len > 0) {
@@ -161,4 +182,31 @@ test "parses Qiita v2 items JSON with tags and UTF-8 safe snippet" {
     try std.testing.expectEqualStrings("2026-12-25", items[0].published_date.?);
     try std.testing.expect(std.mem.startsWith(u8, items[0].content, "[Rust, Tokio] "));
     try std.testing.expect(std.mem.indexOf(u8, items[0].content, "Tokioランタイム") != null);
+}
+
+fn testResponse(arena: std.mem.Allocator, status: u16, body: []const u8) !http.HttpResponse {
+    return .{ .status = status, .final_url = &.{}, .body = try arena.dupe(u8, body), .elapsed_ms = 1 };
+}
+
+test "an unreadable Qiita 200 is parser_broken, an empty list is empty" {
+    var arena_owner = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_owner.deinit();
+    const arena = arena_owner.allocator();
+    const broken = try outcomeFromResponse(arena, try testResponse(arena, 200, "{\"message\":\"x\"}"), 8);
+    try std.testing.expectEqual(types.EngineErrorKind.parser_broken, broken.err.kind);
+    const none = try outcomeFromResponse(arena, try testResponse(arena, 200, "[]"), 8);
+    try std.testing.expectEqual(types.EngineErrorKind.empty, none.err.kind);
+}
+
+test "Qiita cap fits the measured 2.6 MB page and long bodies still give a short snippet" {
+    try std.testing.expect(max_body_bytes > 2_639_670);
+
+    var arena_owner = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_owner.deinit();
+    const arena = arena_owner.allocator();
+    const long = try arena.alloc(u8, 3 * 1024 * 1024);
+    @memset(long, 'a');
+    const body = try std.fmt.allocPrint(arena, "[{{\"title\":\"T\",\"url\":\"https://qiita.com/a/items/1\",\"body\":\"{s}\"}}]", .{long});
+    const outcome = try outcomeFromResponse(arena, try testResponse(arena, 200, body), 8);
+    try std.testing.expectEqual(@as(usize, 220), outcome.ok.results[0].content.len);
 }
