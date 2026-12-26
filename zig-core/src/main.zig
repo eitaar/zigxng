@@ -8,6 +8,7 @@ const output = @import("output.zig");
 const guard = @import("guard.zig");
 const js_runner = @import("js_runner.zig");
 const mcp = @import("mcp.zig");
+const server = @import("server.zig");
 const engines = @import("engines/engines.zig");
 
 fn resolveDefaultStateDir(arena: std.mem.Allocator, env: *const std.process.Environ.Map) ?[]const u8 {
@@ -76,6 +77,17 @@ pub fn main(init: std.process.Init) !u8 {
                 .marginalia_api_key = cfg.marginalia_api_key,
                 .state_dir = cfg.state_dir,
             });
+        },
+        .serve => |cfg| {
+            return try server.serve(init.gpa, io, .{
+                .bind = cfg.bind,
+                .port = cfg.port,
+                .timeout_ms = cfg.timeout_ms,
+                .proxy = cfg.proxy,
+                .github_token = cfg.github_token,
+                .marginalia_api_key = cfg.marginalia_api_key,
+                .state_dir = cfg.state_dir,
+            }, &stderr.interface);
         },
     }
 }
@@ -200,4 +212,5 @@ test {
     _ = guard;
     _ = js_runner;
     _ = mcp;
+    _ = server;
 }

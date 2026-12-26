@@ -10,6 +10,7 @@ pub const usage =
     \\  zigxng search <query> [options]
     \\  zigxng check-engines [--json] [--timeout-ms N]
     \\  zigxng mcp [--timeout-ms N] [--proxy URL] [--state-dir PATH]
+    \\  zigxng serve [--bind 127.0.0.1] [--port 19104] [--timeout-ms N] [--proxy URL] [--state-dir PATH]
     \\  zigxng --help
     \\
     \\Options:
@@ -44,6 +45,15 @@ pub const Command = union(enum) {
         state_dir: ?[]const u8 = null,
     },
     mcp: struct {
+        timeout_ms: u31 = 12_000,
+        proxy: ?[]const u8 = null,
+        github_token: ?[]const u8 = null,
+        marginalia_api_key: ?[]const u8 = null,
+        state_dir: ?[]const u8 = null,
+    },
+    serve: struct {
+        bind: []const u8 = "127.0.0.1",
+        port: u16 = 19104,
         timeout_ms: u31 = 12_000,
         proxy: ?[]const u8 = null,
         github_token: ?[]const u8 = null,
@@ -107,6 +117,40 @@ pub fn parse(
             .marginalia_api_key = marginalia_api_key,
             .state_dir = state_dir,
         } };
+    }
+
+    if (std.mem.eql(u8, first, "serve")) {
+        var cmd: Command = .{ .serve = .{
+            .proxy = default_proxy,
+            .github_token = github_token,
+            .marginalia_api_key = marginalia_api_key,
+            .state_dir = default_state_dir,
+        } };
+        const cfg = &cmd.serve;
+        var i: usize = 1;
+        while (i < args.len) : (i += 2) {
+            const a = args[i];
+            if (std.mem.eql(u8, a, "-h") or std.mem.eql(u8, a, "--help")) return .help;
+            const value: ?[]const u8 = if (i + 1 < args.len) args[i + 1] else null;
+            if (std.mem.eql(u8, a, "--bind")) {
+                cfg.bind = value orelse return error.MissingValue;
+            } else if (std.mem.eql(u8, a, "--port")) {
+                cfg.port = std.fmt.parseInt(u16, value orelse return error.MissingValue, 10) catch return error.InvalidValue;
+                if (cfg.port == 0) return error.InvalidValue;
+            } else if (std.mem.eql(u8, a, "--timeout-ms")) {
+                cfg.timeout_ms = std.fmt.parseInt(u31, value orelse return error.MissingValue, 10) catch return error.InvalidValue;
+            } else if (std.mem.eql(u8, a, "--proxy")) {
+                cfg.proxy = value orelse return error.MissingValue;
+            } else if (std.mem.eql(u8, a, "--state-dir")) {
+                cfg.state_dir = value orelse return error.MissingValue;
+            } else if (std.mem.eql(u8, a, "--profile")) {
+                // RustXNG launchers pass a profile; ZigXNG has none.
+                _ = value orelse return error.MissingValue;
+            } else {
+                return error.UnknownOption;
+            }
+        }
+        return cmd;
     }
 
     if (std.mem.eql(u8, first, "check-engines")) {
@@ -277,4 +321,15 @@ test "parses search flags and joins multi-word query" {
     const mcp_argv = [_][]const u8{"mcp"};
     const mcp_cmd = try parse(arena.allocator(), &mcp_argv, null, null, null, null);
     try std.testing.expect(mcp_cmd == .mcp);
+}
+
+test "parses serve flags the RustXNG launcher passes" {
+    const t = std.testing;
+    const cmd = try parse(t.allocator, &.{ "serve", "--bind", "::1", "--port", "19200", "--profile", "full", "--state-dir", "/tmp/s" }, null, null, "http://p", null);
+    try t.expectEqualStrings("::1", cmd.serve.bind);
+    try t.expectEqual(@as(u16, 19200), cmd.serve.port);
+    try t.expectEqualStrings("http://p", cmd.serve.proxy.?);
+    try t.expectEqualStrings("/tmp/s", cmd.serve.state_dir.?);
+    try t.expectError(error.InvalidValue, parse(t.allocator, &.{ "serve", "--port", "70000" }, null, null, null, null));
+    try t.expectError(error.MissingValue, parse(t.allocator, &.{ "serve", "--profile" }, null, null, null, null));
 }
