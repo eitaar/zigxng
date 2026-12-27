@@ -76,21 +76,21 @@ pub fn containsJapanese(s: []const u8) bool {
 /// about git and "trust" is not about Rust.
 const tech_words = std.StaticStringMap(void).initComptime(blk: {
     const list = [_][]const u8{
-        "zig",        "rust",      "cargo",      "crate",     "python",     "pip",        "venv",       "asyncio",   "django",
-        "golang",     "goroutine", "java",       "kotlin",    "swift",      "scala",      "ruby",       "rails",     "php",
-        "laravel",    "c++",       "c#",         "clang",     "gcc",        "llvm",       "javascript", "js",        "typescript",
-        "ts",         "nodejs",    "node.js",    "npm",       "yarn",       "pnpm",       "deno",       "bun",       "react",
-        "useeffect",  "usestate",  "next.js",    "nextjs",    "vue",        "svelte",     "astro",      "tailwind",  "vite",
-        "webpack",    "css",       "html",       "dom",       "wasm",       "webassembly", "json",      "yaml",      "toml",
-        "xml",        "regex",     "sql",        "postgres",  "postgresql", "mysql",      "sqlite",     "redis",     "mongodb",
-        "graphql",    "grpc",      "http",       "https",     "http2",      "http3",      "tls",        "ssl",       "tcp",
-        "udp",        "dns",       "websocket",  "cors",      "oauth",      "jwt",        "nginx",      "apache",    "curl",
-        "docker",     "dockerfile", "kubernetes", "kubectl",  "k8s",        "helm",       "terraform",  "ansible",   "aws",
-        "gcp",        "azure",     "lambda",     "cloudflare", "git",       "github",     "gitlab",     "linux",     "systemd",
-        "kernel",     "glibc",     "bash",       "zsh",       "shell",      "vim",        "neovim",     "emacs",     "ffmpeg",
-        "cuda",       "pytorch",   "tensorflow", "numpy",     "pandas",     "llm",        "mcp",        "api",       "sdk",
-        "cli",        "ide",       "compiler",   "linker",    "runtime",    "async",      "mutex",      "segfault",  "exception",
-        "stacktrace", "docs",      "benchmark",  "algorithm", "android",    "ios",        "flutter",    "electron",  "tauri",
+        "zig",        "rust",       "cargo",      "crate",      "python",     "pip",         "venv",       "asyncio",  "django",
+        "golang",     "goroutine",  "java",       "kotlin",     "swift",      "scala",       "ruby",       "rails",    "php",
+        "laravel",    "c++",        "c#",         "clang",      "gcc",        "llvm",        "javascript", "js",       "typescript",
+        "ts",         "nodejs",     "node.js",    "npm",        "yarn",       "pnpm",        "deno",       "bun",      "react",
+        "useeffect",  "usestate",   "next.js",    "nextjs",     "vue",        "svelte",      "astro",      "tailwind", "vite",
+        "webpack",    "css",        "html",       "dom",        "wasm",       "webassembly", "json",       "yaml",     "toml",
+        "xml",        "regex",      "sql",        "postgres",   "postgresql", "mysql",       "sqlite",     "redis",    "mongodb",
+        "graphql",    "grpc",       "http",       "https",      "http2",      "http3",       "tls",        "ssl",      "tcp",
+        "udp",        "dns",        "websocket",  "cors",       "oauth",      "jwt",         "nginx",      "apache",   "curl",
+        "docker",     "dockerfile", "kubernetes", "kubectl",    "k8s",        "helm",        "terraform",  "ansible",  "aws",
+        "gcp",        "azure",      "lambda",     "cloudflare", "git",        "github",      "gitlab",     "linux",    "systemd",
+        "kernel",     "glibc",      "bash",       "zsh",        "shell",      "vim",         "neovim",     "emacs",    "ffmpeg",
+        "cuda",       "pytorch",    "tensorflow", "numpy",      "pandas",     "llm",         "mcp",        "api",      "sdk",
+        "cli",        "ide",        "compiler",   "linker",     "runtime",    "async",       "mutex",      "segfault", "exception",
+        "stacktrace", "docs",       "benchmark",  "algorithm",  "android",    "ios",         "flutter",    "electron", "tauri",
     };
     var pairs: [list.len]struct { []const u8, void } = undefined;
     for (list, 0..) |word, i| pairs[i] = .{ word, {} };
@@ -105,9 +105,9 @@ pub fn looksTechnical(query: []const u8) bool {
 }
 
 const academic_words = std.StaticStringMap(void).initComptime(.{
-    .{"paper"},     .{"papers"},     .{"arxiv"},      .{"doi"},     .{"preprint"},   .{"survey"},     .{"literature"},
-    .{"theorem"},   .{"proof"},      .{"citation"},   .{"journal"}, .{"meta-analysis"}, .{"biomedical"}, .{"crispr"},
-    .{"genome"},    .{"microbiome"}, .{"perovskite"}, .{"tokamak"}, .{"alphafold"},  .{"superconductivity"},
+    .{"paper"},   .{"papers"},     .{"arxiv"},      .{"doi"},     .{"preprint"},      .{"survey"},            .{"literature"},
+    .{"theorem"}, .{"proof"},      .{"citation"},   .{"journal"}, .{"meta-analysis"}, .{"biomedical"},        .{"crispr"},
+    .{"genome"},  .{"microbiome"}, .{"perovskite"}, .{"tokamak"}, .{"alphafold"},     .{"superconductivity"},
 });
 
 /// The words of the query, split where a script ends too: "Rustの所有権" has the word "rust".
@@ -182,11 +182,11 @@ pub fn plan(req: types.SearchRequest) RoutePlan {
             rp.setFallback(&.{ .ddg, .mwmbl, .google_news });
         },
         .tech => if (is_ja) {
-            rp.setPrimary(&.{ .yahoo_jp, .brave, .zenn, .qiita, .doc_catalog, .mdn });
-            rp.setFallback(&.{ .startpage, .ddg, .stackexchange, .mwmbl, .github });
+            rp.setPrimary(&.{ .yahoo_jp, .brave, .zenn, .mdn, .doc_catalog });
+            rp.setFallback(&.{ .startpage, .ddg, .qiita, .stackexchange, .mwmbl, .github });
         } else {
-            rp.setPrimary(&.{ .yahoo_jp, .startpage, .brave, .doc_catalog, .mdn, .stackexchange });
-            rp.setFallback(&.{ .ddg, .mwmbl, .github });
+            rp.setPrimary(&.{ .yahoo_jp, .startpage, .brave, .mdn, .doc_catalog });
+            rp.setFallback(&.{ .ddg, .stackexchange, .mwmbl, .github });
         },
         .academic => if (is_ja) {
             rp.setPrimary(&.{ .yahoo_jp, .arxiv, .openalex, .europepmc });
@@ -204,100 +204,13 @@ pub fn plan(req: types.SearchRequest) RoutePlan {
     return rp;
 }
 
-/// Weight used in Weighted RRF per (query category, engine).
-pub fn weight(category: types.QueryCategory, engine: types.EngineId) f64 {
-    return switch (category) {
-        .ja_general => switch (engine) {
-            .doc_catalog => 1.45,
-            .google => 1.45,
-            .yahoo_jp => 1.35,
-            .startpage => 1.30,
-            .ddg => 1.25,
-            .egov_laws => 1.25,
-            .bing => 1.15,
-            .google_news => 1.10,
-            .brave => 1.05,
-            .mwmbl => 0.90,
-            .mojeek => 0.85,
-            .marginalia => 0.80,
-            .wikipedia => 0.80,
-            .zenn => 0.80,
-            .qiita => 0.75,
-            .mdn, .hackernews, .stackexchange, .arxiv, .openalex, .europepmc, .dblp, .github => 0.60,
-        },
-        .en_general => switch (engine) {
-            .doc_catalog => 1.45,
-            .google => 1.45,
-            .startpage => 1.40,
-            .ddg => 1.35,
-            .brave => 1.30,
-            .mwmbl => 1.15,
-            .bing => 1.15,
-            .wikipedia => 1.10,
-            .google_news => 1.05,
-            .mdn => 0.95,
-            .mojeek => 0.90,
-            .marginalia => 0.90,
-            .hackernews, .stackexchange, .arxiv, .openalex, .europepmc, .dblp => 0.75,
-            .yahoo_jp, .egov_laws, .zenn, .qiita => 0.70,
-            .github => 0.55,
-        },
-        .tech => switch (engine) {
-            .doc_catalog => 1.45,
-            .google => 1.40,
-            .startpage => 1.40,
-            .ddg => 1.35,
-            .mdn => 1.35,
-            .brave => 1.35,
-            .zenn => 1.35,
-            .stackexchange => 1.30,
-            .qiita => 1.25,
-            .github => 1.25,
-            .mwmbl => 1.15,
-            .bing => 1.15,
-            .yahoo_jp => 1.15,
-            .dblp => 1.05,
-            .hackernews => 1.00,
-            .arxiv => 1.00,
-            .openalex, .europepmc => 0.95,
-            .marginalia => 0.95,
-            .wikipedia => 0.90,
-            .google_news => 0.85,
-            .mojeek => 0.85,
-            .egov_laws => 0.60,
-        },
-        .academic => switch (engine) {
-            .doc_catalog => 1.35,
-            .arxiv => 1.35,
-            .openalex => 1.30,
-            .europepmc => 1.30,
-            .dblp => 1.30,
-            .startpage => 1.25,
-            .ddg => 1.20,
-            .wikipedia => 1.20,
-            .brave => 1.20,
-            .google => 1.35,
-            .mwmbl => 1.15,
-            .bing => 1.05,
-            .yahoo_jp => 1.10,
-            .stackexchange, .mdn => 0.95,
-            .hackernews, .github, .zenn, .qiita => 0.80,
-            .google_news, .mojeek, .marginalia, .egov_laws => 0.75,
-        },
-        .domain_scoped => switch (engine) {
-            .google => 1.40,
-            .startpage => 1.35,
-            .ddg => 1.30,
-            .yahoo_jp => 1.20,
-            .bing => 1.20,
-            .brave => 1.20,
-            .mwmbl => 1.15,
-            .doc_catalog => 1.15,
-            .google_news => 1.00,
-            .mojeek, .marginalia => 0.95,
-            .github, .stackexchange, .hackernews, .mdn, .arxiv, .openalex, .europepmc, .dblp, .egov_laws, .zenn, .qiita => 0.85,
-            .wikipedia => 0.60,
-        },
+/// How much the order of an engine counts when the results are merged. Engines that rank the whole web lead.
+/// The others search one site or a small index, so they fill the list and confirm, but do not push pages up.
+pub fn weight(engine: types.EngineId) f64 {
+    return switch (engine) {
+        .yahoo_jp, .startpage, .google, .brave, .ddg, .bing => 1.0,
+        .arxiv, .openalex, .europepmc, .dblp, .google_news => 0.5,
+        .mojeek, .mwmbl, .marginalia, .doc_catalog, .wikipedia, .mdn, .stackexchange, .hackernews, .github, .zenn, .qiita, .egov_laws => 0.25,
     };
 }
 

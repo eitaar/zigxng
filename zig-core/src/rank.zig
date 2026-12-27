@@ -1,15 +1,16 @@
 //! Pure-function post-processing pipeline:
 //! 1. Redirect unwrapping & URL normalization (utm_*, fbclid, gclid, trailing slash)
 //! 2. Domain include/exclude filtering
-//! 3. Weighted Reciprocal Rank Fusion (RRF, k = 60) with deduplication
-//! 4. Per-domain diversity cap and primary-source / noise adjustments
+//! 3. Weighted Reciprocal Rank Fusion with deduplication
+//! 4. Primary sources first, and a cap per domain
 
 const std = @import("std");
 const types = @import("types.zig");
 const router = @import("router.zig");
 const text = @import("text.zig");
 
-const rrf_k: f64 = 60.0;
+/// Small, so that the first place of an engine is worth clearly more than its tenth.
+const rrf_k: f64 = 6.0;
 
 pub fn percentDecode(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
     var out: std.ArrayList(u8) = .empty;
@@ -144,7 +145,7 @@ fn arxivId(url: []const u8) ?[]const u8 {
 
 fn isTrackingParam(key: []const u8) bool {
     if (std.ascii.startsWithIgnoreCase(key, "utm_")) return true;
-    const list = [_][]const u8{ "fbclid", "gclid", "yclid", "mc_cid", "mc_eid", "ref_src", "spm" };
+    const list = [_][]const u8{ "fbclid", "gclid", "yclid", "mc_cid", "mc_eid", "ref_src", "spm", "srsltid" };
     for (list) |k| {
         if (std.ascii.eqlIgnoreCase(key, k)) return true;
     }
@@ -218,59 +219,69 @@ pub fn domainMatches(host: []const u8, filter: []const u8) bool {
     return false;
 }
 
-fn domainQualityMultiplier(domain: []const u8) f64 {
-    // Penalize Japanese Q&A forums and known scraper/content-farm domains.
-    if (domainMatches(domain, "chiebukuro.yahoo.co.jp") or
-        domainMatches(domain, "r-jc.jp") or
-        domainMatches(domain, "oshiete.goo.ne.jp") or
-        domainMatches(domain, "okwave.jp"))
-    {
-        return 0.55;
+/// Agents need the primary source, but search engines often put articles about it first.
+fn siteMultiplier(query: []const u8, domain: []const u8) f64 {
+    for ([_][]const u8{ "chiebukuro.yahoo.co.jp", "oshiete.goo.ne.jp", "okwave.jp", "r-jc.jp" }) |forum| {
+        if (domainMatches(domain, forum)) return 0.5;
     }
-    if (std.ascii.endsWithIgnoreCase(domain, ".go.jp") or
-        std.ascii.endsWithIgnoreCase(domain, ".lg.jp") or
-        std.ascii.endsWithIgnoreCase(domain, ".gov") or
-        std.ascii.endsWithIgnoreCase(domain, ".edu") or
-        std.ascii.endsWithIgnoreCase(domain, ".ac.jp"))
-    {
-        return 1.15;
+    if (isNamedIn(query, domain)) return 2.0;
+    for ([_][]const u8{ ".go.jp", ".lg.jp", ".ac.jp", ".gov", ".mil", ".int", ".edu" }) |ending| {
+        if (std.ascii.endsWithIgnoreCase(domain, ending)) return 1.5;
     }
-    if (domainMatches(domain, "docs.rs") or
-        domainMatches(domain, "github.com") or
-        domainMatches(domain, "ziglang.org") or
-        domainMatches(domain, "rust-lang.org") or
-        domainMatches(domain, "python.org") or
-        domainMatches(domain, "go.dev") or
-        domainMatches(domain, "cppreference.com") or
-        domainMatches(domain, "sqlite.org") or
-        domainMatches(domain, "postgresql.org") or
-        domainMatches(domain, "postgresql.jp") or
-        domainMatches(domain, "typescriptlang.org") or
-        domainMatches(domain, "nginx.org") or
-        domainMatches(domain, "git-scm.com") or
-        domainMatches(domain, "kernel.org") or
-        domainMatches(domain, "kubernetes.io") or
-        domainMatches(domain, "docker.com") or
-        domainMatches(domain, "rfc-editor.org") or
-        domainMatches(domain, "w3.org") or
-        domainMatches(domain, "duckdb.org") or
-        domainMatches(domain, "curl.se") or
-        domainMatches(domain, "freedesktop.org") or
-        domainMatches(domain, "man7.org") or
-        domainMatches(domain, "modelcontextprotocol.io") or
-        domainMatches(domain, "arxiv.org") or
-        domainMatches(domain, "europepmc.org") or
-        domainMatches(domain, "dblp.org") or
-        domainMatches(domain, "doi.org") or
-        domainMatches(domain, "stackoverflow.com") or
-        domainMatches(domain, "zenn.dev") or
-        domainMatches(domain, "wikipedia.org") or
-        domainMatches(domain, "developer.mozilla.org"))
-    {
-        return 1.12;
+    if (isJapaneseMunicipality(domain)) return 1.5;
+    const references = [_][]const u8{
+        "docs.rs",               "doc.rust-lang.org", "developer.mozilla.org", "cppreference.com",      "man7.org",
+        "rfc-editor.org",        "w3.org",            "kernel.org",            "freedesktop.org",       "arxiv.org",
+        "git-scm.com",           "go.dev",            "learn.microsoft.com",   "developers.google.com", "developer.apple.com",
+        "developer.android.com",
+    };
+    for (references) |reference| {
+        if (domainMatches(domain, reference)) return 1.5;
     }
     return 1.0;
 }
+
+/// Whether the site carries the name of something in the query: nginx.org for "nginx try_files", irs.gov for
+/// "IRS deduction", git-scm.com for "git rebase", nextjs.org for "Next.js cache".
+fn isNamedIn(query: []const u8, domain: []const u8) bool {
+    var words = std.mem.tokenizeAny(u8, query, word_separators);
+    while (words.next()) |raw_word| {
+        var buf: [32]u8 = undefined;
+        var n: usize = 0;
+        for (raw_word) |ch| {
+            if (ch == '.') continue;
+            if (ch >= 0x80 or n == buf.len) break;
+            buf[n] = std.ascii.toLower(ch);
+            n += 1;
+        } else if (n >= 3 and hasLabel(domain, buf[0..n])) return true;
+    }
+    return false;
+}
+
+fn hasLabel(domain: []const u8, word: []const u8) bool {
+    const last_dot = std.mem.lastIndexOfScalar(u8, domain, '.') orelse return false;
+    var labels = std.mem.splitScalar(u8, domain[0..last_dot], '.');
+    while (labels.next()) |label| {
+        if (!std.ascii.startsWithIgnoreCase(label, word)) continue;
+        const rest = label[word.len..];
+        if (rest.len == 0 or rest[0] == '-' or std.mem.eql(u8, rest, "js") or std.mem.eql(u8, rest, "lang")) return true;
+    }
+    return false;
+}
+
+/// city.sapporo.jp, www.city.yokohama.lg.jp, metro.tokyo.lg.jp
+fn isJapaneseMunicipality(domain: []const u8) bool {
+    if (!std.ascii.endsWithIgnoreCase(domain, ".jp")) return false;
+    var labels = std.mem.splitScalar(u8, domain, '.');
+    while (labels.next()) |label| {
+        for ([_][]const u8{ "city", "pref", "town", "vill", "metro" }) |kind| {
+            if (std.ascii.eqlIgnoreCase(label, kind)) return true;
+        }
+    }
+    return false;
+}
+
+const word_separators = " \t\r\n,;:/()[]\"'\u{3000}";
 
 fn effectiveDomainCap(category: types.QueryCategory, domain: []const u8, base_cap: usize) usize {
     if (category == .academic) {
@@ -357,61 +368,20 @@ fn containsIgnoreCase(haystack: []const u8, needle: []const u8) bool {
     return false;
 }
 
-fn isAsciiOnly(s: []const u8) bool {
-    for (s) |b| {
-        if (b >= 0x80) return false;
+/// Engines that rank the whole web have judged the text of a page already, and match across languages.
+/// The others return something for any query, so a result without a single word of it is noise.
+fn isNoise(query: []const u8, page: Page) bool {
+    for (page.engines.items) |engine| {
+        if (router.weight(engine) >= 1.0) return false;
     }
-    return true;
-}
-
-/// Lexical relevance multiplier (0.15 .. 1.40):
-/// - Strongly penalizes completely off-topic results (0 matching query terms -> 0.15x)
-///   so noisy HN/arXiv/Bing hits cannot hijack Rank 1 over matching official docs.
-/// - Rewards title, URL, and snippet query-term coverage up to 1.40x.
-/// - For mixed Japanese+ASCII technical queries, evaluates English/ASCII results against
-///   the ASCII terms so official English docs aren't penalized for lacking Japanese words.
-fn queryOverlapMultiplier(query: []const u8, title: []const u8, content: []const u8, url: []const u8) f64 {
-    if (query.len == 0) return 1.0;
-    const cross_lang = router.containsJapanese(query) and !router.containsJapanese(title);
-
-    var terms: usize = 0;
-    var title_hits: usize = 0;
-    var body_hits: usize = 0;
-    var ascii_terms: usize = 0;
-    var ascii_title_hits: usize = 0;
-    var ascii_body_hits: usize = 0;
-
-    var it = std.mem.tokenizeAny(u8, query, " \t\r\n,.;:/()[]\"'　");
-    while (it.next()) |tok| {
-        if (tok.len < 2) continue;
-        if (std.mem.startsWith(u8, tok, "site:")) continue;
-        terms += 1;
-        const tok_ascii = isAsciiOnly(tok);
-        if (tok_ascii) ascii_terms += 1;
-
-        if (containsIgnoreCase(title, tok)) {
-            title_hits += 1;
-            if (tok_ascii) ascii_title_hits += 1;
-        } else if (containsIgnoreCase(content, tok) or containsIgnoreCase(url, tok)) {
-            body_hits += 1;
-            if (tok_ascii) ascii_body_hits += 1;
-        }
-        if (terms >= 8) break;
+    var words = std.mem.tokenizeAny(u8, query, word_separators);
+    var counted: usize = 0;
+    while (words.next()) |word| {
+        if (word.len < 2 or std.mem.startsWith(u8, word, "site:")) continue;
+        if (containsIgnoreCase(page.title, word) or containsIgnoreCase(page.content, word) or containsIgnoreCase(page.url, word)) return false;
+        counted += 1;
     }
-    if (terms == 0) return 1.0;
-
-    const eff_terms = if (cross_lang and ascii_terms >= 1) ascii_terms else terms;
-    const eff_t_hits = if (cross_lang and ascii_terms >= 1) ascii_title_hits else title_hits;
-    const eff_b_hits = if (cross_lang and ascii_terms >= 1) ascii_body_hits else body_hits;
-    const total_hits = eff_t_hits + eff_b_hits;
-    if (total_hits == 0) return 0.15;
-
-    const hit_ratio = @as(f64, @floatFromInt(total_hits)) / @as(f64, @floatFromInt(eff_terms));
-    if (hit_ratio < 0.34) return 0.60;
-
-    const t_ratio = @as(f64, @floatFromInt(eff_t_hits)) / @as(f64, @floatFromInt(eff_terms));
-    const b_ratio = @as(f64, @floatFromInt(eff_b_hits)) / @as(f64, @floatFromInt(eff_terms));
-    return 1.0 + (0.28 * t_ratio) + (0.12 * b_ratio);
+    return counted > 0;
 }
 
 /// One page, with everything the engines said about it.
@@ -462,7 +432,7 @@ fn sameTitle(a: []const u8, b: []const u8) bool {
 }
 
 /// Merges the results of all engines into pages, most relevant first.
-fn fuse(arena: std.mem.Allocator, raw_items: []const types.RawResult, req: types.SearchRequest, category: types.QueryCategory) ![]Page {
+fn fuse(arena: std.mem.Allocator, raw_items: []const types.RawResult, req: types.SearchRequest) ![]Page {
     var pages: std.ArrayList(Page) = .empty;
     var by_key: std.StringHashMapUnmanaged(usize) = .empty;
 
@@ -498,11 +468,12 @@ fn fuse(arena: std.mem.Allocator, raw_items: []const types.RawResult, req: types
         try page.engines.append(arena, item.engine);
         try page.positions.append(arena, item.position);
         const position: f64 = @floatFromInt(@max(item.position, 1));
-        page.score += router.weight(category, item.engine) / (rrf_k + position);
+        page.score += router.weight(item.engine) / (rrf_k + position);
     };
 
     for (pages.items) |*page| {
-        page.score *= domainQualityMultiplier(page.domain) * queryOverlapMultiplier(req.query, page.title, page.content, page.url);
+        page.score *= siteMultiplier(req.query, page.domain);
+        if (isNoise(req.query, page.*)) page.score *= 0.3;
     }
     std.mem.sort(Page, pages.items, {}, Page.betterThan);
     return pages.items;
@@ -526,7 +497,7 @@ pub fn rankResults(
     var final_list: std.ArrayList(types.RankedResult) = .empty;
     var remaining_chars: usize = req.max_chars;
 
-    for (try fuse(scratch, raw_items, req, category)) |page| {
+    for (try fuse(scratch, raw_items, req)) |page| {
         if (final_list.items.len >= req.max_results) break;
         const count = try domain_counts.getOrPutValue(scratch, page.domain, 0);
         if (enforce_cap and count.value_ptr.* >= effectiveDomainCap(category, page.domain, req.max_per_domain)) continue;
@@ -571,6 +542,34 @@ test "a result that hides its page joins the known page of the same site and tit
     try t.expectEqual(@as(usize, 2), out.items[0].engines.len);
     try t.expectEqualStrings("a long snippet of the page", out.items[0].content);
     try t.expectEqualStrings("postgresql.org", out.items[1].domain);
+}
+
+test "primary sources come before articles about them" {
+    const t = std.testing;
+    for ([_][2][]const u8{
+        .{ "nginx try_files directive", "nginx.org" }, .{ "IRS standard deduction 2026", "irs.gov" },
+        .{ "git rebase --onto", "git-scm.com" },       .{ "Next.js App Router", "nextjs.org" },
+        .{ "Docker ボリューム", "docs.docker.com" },
+        .{ "Rust 所有権", "doc.rust-lang.org" },
+        .{ "react useEffect", "ja.react.dev" },
+    }) |case| try t.expect(isNamedIn(case[0], case[1]));
+    for ([_][2][]const u8{
+        .{ "git rebase", "github.com" }, .{ "how to cook rice", "howstuffworks.com" },
+        .{ "札幌市 ごみ", "city.sapporo.jp" },
+        .{ "com port", "example.com" },
+    }) |case| try t.expect(!isNamedIn(case[0], case[1]));
+    try t.expect(siteMultiplier("札幌市 ごみ", "city.sapporo.jp") > 1.0);
+    try t.expect(siteMultiplier("札幌市 ごみ", "example.com") == 1.0);
+
+    const raw = [_]types.RawResult{
+        .{ .url = "https://blog.example/a", .title = "try_files", .content = "", .engine = .yahoo_jp, .position = 1 },
+        .{ .url = "https://nginx.org/en/docs/http/ngx_http_core_module.html", .title = "Module ngx_http_core_module", .content = "", .engine = .yahoo_jp, .position = 4 },
+        .{ .url = "https://unrelated.example/", .title = "Something else", .content = "", .engine = .mwmbl, .position = 1 },
+    };
+    var out = try rankResults(t.allocator, &raw, .{ .query = "nginx try_files" }, .tech);
+    defer out.deinit();
+    try t.expectEqualStrings("nginx.org", out.items[0].domain);
+    try t.expectEqualStrings("unrelated.example", out.items[2].domain);
 }
 
 test "one arXiv paper is one page, whatever its address" {
