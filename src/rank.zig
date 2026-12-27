@@ -395,6 +395,8 @@ const Page = struct {
     published_date: ?[]const u8,
     engines: std.ArrayList(types.EngineId) = .empty,
     positions: std.ArrayList(usize) = .empty,
+    /// Lists that already gave the page a score: the engines, and the engines asked for the documentation.
+    scored_by: [2]std.EnumSet(types.EngineId) = @splat(.empty),
     score: f64 = 0.0,
 
     fn betterThan(_: void, a: Page, b: Page) bool {
@@ -479,15 +481,21 @@ fn fuse(arena: std.mem.Allocator, raw_items: []const types.RawResult, req: types
         const page = &pages.items[index];
         page.content = try joinSnippets(arena, page.content, item.content);
         if (page.published_date == null) page.published_date = item.published_date;
-        if (std.mem.indexOfScalar(types.EngineId, page.engines.items, item.engine) != null) continue;
-        try page.engines.append(arena, item.engine);
-        try page.positions.append(arena, item.position);
+        const scored_by = &page.scored_by[@intFromBool(item.from_docs_query)];
+        if (scored_by.contains(item.engine)) continue;
+        scored_by.insert(item.engine);
+        if (std.mem.indexOfScalar(types.EngineId, page.engines.items, item.engine) == null) {
+            try page.engines.append(arena, item.engine);
+            try page.positions.append(arena, item.position);
+        }
         const position: f64 = @floatFromInt(@max(item.position, 1));
         page.score += router.weight(item.engine) / (rrf_k + position);
     };
 
+    const wants_japanese = router.containsJapanese(req.query) or (req.language != null and std.ascii.startsWithIgnoreCase(req.language.?, "ja"));
     for (pages.items) |*page| {
         page.score *= siteMultiplier(req.query, page.domain);
+        if (!wants_japanese and (router.containsJapanese(page.title) or router.containsJapanese(page.content))) page.score *= 0.5;
         if (isNoise(req.query, page.*)) page.score *= 0.3;
     }
     std.mem.sort(Page, pages.items, {}, Page.betterThan);
@@ -540,6 +548,25 @@ pub fn rankResults(
     }
 
     return .{ .items = try final_list.toOwnedSlice(arena), .arena_owner = arena_owner };
+}
+
+test "the documentation query is a list of its own, and an English question prefers English pages" {
+    const t = std.testing;
+    const raw = [_]types.RawResult{
+        .{ .url = "https://qiita.example/a", .title = "nginx の try_files", .content = "", .engine = .yahoo_jp, .position = 1 },
+        .{ .url = "https://blog.example/b", .title = "nginx try_files", .content = "", .engine = .yahoo_jp, .position = 2 },
+        .{ .url = "https://docs.example/c", .title = "Module core", .content = "", .engine = .yahoo_jp, .position = 3 },
+        .{ .url = "https://docs.example/c", .title = "Module core", .content = "", .engine = .yahoo_jp, .position = 1, .from_docs_query = true },
+    };
+    var out = try rankResults(t.allocator, &raw, .{ .query = "try_files directive" }, .tech);
+    defer out.deinit();
+    try t.expectEqualStrings("https://docs.example/c", out.items[0].url);
+    try t.expectEqual(@as(usize, 1), out.items[0].engines.len);
+    try t.expectEqualStrings("https://blog.example/b", out.items[1].url);
+
+    var ja = try rankResults(t.allocator, raw[0..3], .{ .query = "try_files の書き方" }, .tech);
+    defer ja.deinit();
+    try t.expectEqualStrings("https://qiita.example/a", ja.items[0].url);
 }
 
 test "a result that hides its page joins the known page of the same site and title" {

@@ -34,7 +34,7 @@ ZigXNG は **Chrome / ヘッドレスブラウザを一切起動しない**。
   - 1,000 ミリ秒: `bing`、`wikipedia`、`stackexchange`、`openalex`、`europepmc`、`qiita`
   - 500 ミリ秒: `github`、`mdn`、`zenn`、`hackernews`、`egov_laws`
   - 300 ミリ秒: `yahoo_jp`
-- 回数の上限: `brave` は 60 秒に 5 回、`google` は 60 秒に 4 回、`startpage` は 60 秒に 3 回、`yahoo_jp` は 5 秒に 5 回、`qiita` は 1 時間に 45 回。
+- 回数の上限: `brave` は 60 秒に 5 回、`google` は 60 秒に 4 回、`startpage` は 60 秒に 3 回、`yahoo_jp` は 10 秒に 10 回、`qiita` は 1 時間に 45 回。
 
 ### 層 4: 短時間クエリ結果キャッシュ（10分 TTL）
 - `engine|lang|time_range|query` をキーに、正常取得した生結果を10分間 SQLite にキャッシュする。

@@ -61,6 +61,8 @@ Query (CLI / HTTP / MCP)
 | 英語の論文 | Yahoo! JAPAN、Startpage、arXiv、OpenAlex、Europe PMC、DBLP | Brave、DuckDuckGo、Wikipedia |
 | サイト限定 | Yahoo! JAPAN、Startpage、Brave | DuckDuckGo、Google News、Mwmbl |
 
+技術の質問では、同じ質問に「公式ドキュメント」(英語なら `documentation`)を足したものを、もう 1 本 Yahoo! JAPAN に出します。検索先は解説記事を先に返しやすく、公式の文書が埋もれるためです。期間の指定があるときと、質問に「公式」や `docs` があるときは出しません。
+
 キーワードは単語の単位で比べます。`rust` は「Rustの所有権」に一致しますが、`trust` には一致しません。
 
 ### 遅い検索先の打ち切り
@@ -109,10 +111,11 @@ pub const EngineErrorKind = enum {
    - 各結果のスコアを次式で計算する。$k = 6$ とする。
      $$\text{score}(d) = \sum_{e \in E(d)} \frac{w_e}{k + \text{rank}_e(d)}$$
    - $w_e$ は検索先の重み。Web 全体を探す検索先は 1.0、論文とニュースは 0.5、1 つのサイトや小さな索引だけを探す検索先は 0.25 とする。
-   - 複数の検索先が返した URL は点が足され、抜粋もつながる。
+   - 複数の検索先が返した URL は点が足され、抜粋もつながる。公式文書を探す 2 本目の結果も、別の一覧として足す。
 3. **サイトの性質による係数**
    - 質問に名前が出ているサイト(`postgresql` を含む質問での `postgresql.org` など)は 2.0 倍。
    - 公的機関、自治体、公式の参照文書は 1.5 倍。
+   - 質問に日本語がないとき、日本語のページは 0.5 倍。
    - 質問掲示板は 0.5 倍、内容の薄いサイトは 0.3 倍。
 4. **ドメインの上限**
    - 同じドメインは 2 件まで。`--include-domains` を指定したときは外す。
@@ -144,7 +147,7 @@ src/
   mcp.zig             MCP サーバー(検索だけ)
   router.zig          分類と検索先の選択(純粋関数)
   dates.zig, text.zig 日付と文字列の共通処理(純粋関数)
-  query_expand.zig    補助のクエリを作る(純粋関数)
+
   runner.zig          並列実行、打ち切り、予備への切り替え
   rank.zig            URL の正規化、加重 RRF、ドメインの上限(純粋関数)
   output.zig          JSON、JSONL、URL だけ、テキストの出力

@@ -6,7 +6,6 @@ const types = @import("types.zig");
 const router = @import("router.zig");
 const rank = @import("rank.zig");
 const guard = @import("guard.zig");
-const query_expand = @import("query_expand.zig");
 const http = @import("http_client.zig");
 const engines = @import("engines/engines.zig");
 const dates = @import("dates.zig");
@@ -167,6 +166,7 @@ const WorkerSlot = struct {
     engine: types.EngineId,
     req: types.SearchRequest,
     is_japanese: bool,
+    is_docs_query: bool,
     arena_owner: ?std.heap.ArenaAllocator = null,
     outcome: types.EngineOutcome = .{ .err = .{ .engine = .wikipedia, .kind = .network, .detail = "not run" } },
 
@@ -174,7 +174,7 @@ const WorkerSlot = struct {
     fn maxWaitMs(self: *const WorkerSlot) u64 {
         if (self.req.engines.len > 0) return 60_000; // Asked for by name, so wait for it.
         // The general web engine that every search asks first. Agents often search four at a time.
-        if (self.engine == .yahoo_jp) return 3_000;
+        if (self.engine == .yahoo_jp and !self.is_docs_query) return 3_000;
         return 600;
     }
 
@@ -353,8 +353,6 @@ pub fn executeSearchWithGuard(
     var site_req = req;
     site_req.query = try withSites(arena, req.query, req.include_domains);
 
-    // Build primary batch + optional classical sub-query fan-out tasks running concurrently
-    // on fast, keyless engines (zero rate-limit risk and ~0ms wall-clock overhead).
     var primary_tasks: [24]BatchTask = undefined;
     var primary_count: usize = 0;
     for (rp.primary()) |eng| {
@@ -363,32 +361,15 @@ pub fn executeSearchWithGuard(
             .engine = eng,
             .req = if (eng.takesSiteOperator()) site_req else req,
             .is_japanese = rp.is_japanese,
-            .position_offset = 0,
-            .is_fanout = false,
         };
         primary_count += 1;
     }
 
-    if (req.fanout and req.engines.len == 0) {
-        const fan = try query_expand.expand(arena, req.query);
-        const fan_engines = fanoutEnginesFor(rp.category, rp.is_japanese);
-        for (fan.slice()) |sub_q| {
-            var sub_req = req;
-            sub_req.query = sub_q;
-            const sub_is_ja = router.containsJapanese(sub_q);
-            for (fan_engines) |eng| {
-                if (req.time_range != .any and eng.freshness() == .unsupported) continue;
-                if (primary_count >= primary_tasks.len) break;
-                primary_tasks[primary_count] = .{
-                    .engine = eng,
-                    .req = sub_req,
-                    .is_japanese = sub_is_ja,
-                    .position_offset = 1,
-                    .is_fanout = true,
-                };
-                primary_count += 1;
-            }
-        }
+    if (try router.docsQuery(arena, req, rp.category)) |query| {
+        var docs_req = req;
+        docs_req.query = query;
+        primary_tasks[primary_count] = .{ .engine = .yahoo_jp, .req = docs_req, .is_japanese = rp.is_japanese, .is_docs_query = true };
+        primary_count += 1;
     }
 
     try runTaskBatch(gpa, io, guard_ptr, arena, primary_tasks[0..primary_count], &raw_all, &ok_list, &fail_list);
@@ -408,8 +389,6 @@ pub fn executeSearchWithGuard(
                 .engine = eng,
                 .req = if (eng.takesSiteOperator()) site_req else req,
                 .is_japanese = rp.is_japanese,
-                .position_offset = 0,
-                .is_fanout = false,
             };
             fb_count += 1;
         }
@@ -513,21 +492,8 @@ const BatchTask = struct {
     engine: types.EngineId,
     req: types.SearchRequest,
     is_japanese: bool,
-    position_offset: usize = 0,
-    is_fanout: bool = false,
+    is_docs_query: bool = false,
 };
-
-fn fanoutEnginesFor(category: types.QueryCategory, is_japanese: bool) []const types.EngineId {
-    return switch (category) {
-        .tech => if (is_japanese)
-            &.{ .doc_catalog, .mdn, .stackexchange }
-        else
-            &.{ .doc_catalog, .mwmbl },
-        .academic => &.{ .arxiv, .openalex },
-        .en_general, .ja_general => &.{ .mwmbl, .doc_catalog },
-        .domain_scoped => &.{},
-    };
-}
 
 fn containsEngine(list: []const types.EngineId, target: types.EngineId) bool {
     for (list) |e| {
@@ -567,6 +533,7 @@ fn runTaskBatch(
             .engine = tasks[i].engine,
             .req = tasks[i].req,
             .is_japanese = tasks[i].is_japanese,
+            .is_docs_query = tasks[i].is_docs_query,
         };
     }
     defer {
@@ -600,14 +567,15 @@ fn runTaskBatch(
                         .title = try arena.dupe(u8, r.title),
                         .content = try arena.dupe(u8, r.content),
                         .engine = r.engine,
-                        .position = r.position + task.position_offset,
+                        .position = r.position,
+                        .from_docs_query = task.is_docs_query,
                         .published_date = if (r.published_date) |p| try arena.dupe(u8, p) else null,
                         .host = try arena.dupe(u8, r.host),
                     });
                 }
             },
             .err => |f| {
-                if (!task.is_fanout) {
+                if (!task.is_docs_query) {
                     try fail_list.append(arena, .{
                         .engine = f.engine,
                         .kind = f.kind,
@@ -619,8 +587,4 @@ fn runTaskBatch(
             },
         }
     }
-}
-
-test {
-    _ = query_expand;
 }

@@ -204,6 +204,36 @@ pub fn plan(req: types.SearchRequest) RoutePlan {
     return rp;
 }
 
+/// Search engines answer technical questions with articles first. A second query for the documentation brings up the
+/// primary source. Returns null when that would not help.
+pub fn docsQuery(arena: std.mem.Allocator, req: types.SearchRequest, category: types.QueryCategory) !?[]const u8 {
+    if (category != .tech or !req.docs_query or req.engines.len > 0 or req.time_range != .any) return null;
+    for ([_][]const u8{ "ドキュメント", "公式" }) |word| {
+        if (std.mem.indexOf(u8, req.query, word) != null) return null;
+    }
+    if (hasWordIn(docs_words, req.query)) return null;
+    return try std.mem.concat(arena, u8, &.{ req.query, if (containsJapanese(req.query)) " 公式ドキュメント" else " documentation" });
+}
+
+const docs_words = std.StaticStringMap(void).initComptime(.{ .{"documentation"}, .{"docs"}, .{"reference"}, .{"manual"} });
+
+test "a technical question is asked again for the documentation" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const eq = std.testing.expectEqualStrings;
+    try eq("nginx try_files documentation", (try docsQuery(a, .{ .query = "nginx try_files" }, .tech)).?);
+    try eq("Rust 所有権 公式ドキュメント", (try docsQuery(a, .{ .query = "Rust 所有権" }, .tech)).?);
+    for ([_]types.SearchRequest{
+        .{ .query = "nginx docs" },
+        .{ .query = "nginx 公式" },
+        .{ .query = "nginx try_files", .docs_query = false },
+        .{ .query = "nginx try_files", .time_range = .day },
+        .{ .query = "nginx try_files", .engines = &.{.brave} },
+    }) |req| try std.testing.expectEqual(null, try docsQuery(a, req, .tech));
+    try std.testing.expectEqual(null, try docsQuery(a, .{ .query = "best coffee" }, .en_general));
+}
+
 /// How much the order of an engine counts when the results are merged. Engines that rank the whole web lead.
 /// The others search one site or a small index, so they fill the list and confirm, but do not push pages up.
 pub fn weight(engine: types.EngineId) f64 {

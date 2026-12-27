@@ -29,7 +29,7 @@ pub fn windowQuota(engine: types.EngineId) ?WindowQuota {
         // Shows a CAPTCHA after five requests in half a minute. One request every 17 seconds is fine.
         .startpage => .{ .max_requests = 3, .window_ms = 60_000 },
         // One per second on average, but a few at once, as when an agent starts several searches together.
-        .yahoo_jp => .{ .max_requests = 5, .window_ms = 5_000 },
+        .yahoo_jp => .{ .max_requests = 10, .window_ms = 10_000 },
         // Qiita unauthenticated API v2 cap is 60 req/hr; cap at 45/hr to stay safely under limit.
         .qiita => .{ .max_requests = 45, .window_ms = 3_600_000 },
         else => null,
@@ -855,12 +855,14 @@ test "threads sharing one connection never book the same slot" {
 test "a few searches at once go out together, and the window holds back the rest" {
     var db = try GuardDb.openInMemory();
     defer db.close();
-    const expected = [_]u64{ 300, 600, 900, 1_200, 5_000, 5_300, 5_600, 5_900, 6_200 };
     try std.testing.expectEqual(GuardDecision.proceed, db.reserve(.yahoo_jp, 100, 100_000, 60_000));
-    for (expected) |wait| {
-        try std.testing.expectEqual(GuardDecision{ .wait_ms = wait }, db.reserve(.yahoo_jp, 100, 100_000, 60_000));
+    for (1..10) |i| {
+        try std.testing.expectEqual(GuardDecision{ .wait_ms = i * 300 }, db.reserve(.yahoo_jp, 100, 100_000, 60_000));
     }
     try std.testing.expect(db.reserve(.yahoo_jp, 100, 100_000, 60_000) == .skip_cooldown);
+    // Later, the next slots open one by one as the first ones leave the window, not all at the same time.
+    try std.testing.expectEqual(GuardDecision{ .wait_ms = 2_000 }, db.reserve(.yahoo_jp, 108, 108_000, 60_000));
+    try std.testing.expectEqual(GuardDecision{ .wait_ms = 2_300 }, db.reserve(.yahoo_jp, 108, 108_000, 60_000));
 }
 
 test "cached results own their strings" {
