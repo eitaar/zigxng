@@ -36,8 +36,8 @@ pub fn windowQuota(engine: types.EngineId) ?WindowQuota {
     };
 }
 
-/// yahoo_jp answered HTTP 429 after about 90 requests in six minutes.
-const busy_requests = 40;
+/// yahoo_jp answered HTTP 429 after about 90 requests in six minutes. A third of that leaves room for the first questions.
+const busy_requests = 30;
 const busy_window_ms = 5 * 60_000;
 
 /// Sensitive Cookie lease — callers MUST call `deinit` to `secureZero` memory.
@@ -87,6 +87,14 @@ pub fn minIntervalMs(engine: types.EngineId) i64 {
         .hackernews, .github, .mdn, .egov_laws, .zenn => 500,
         .doc_catalog => 0,
     };
+}
+
+/// The interval after the request at `last_ms`, up to 30% above the minimum: requests at an exact beat look like a machine.
+/// It depends only on the last request, so every process that looks at the same booking gets the same answer.
+fn intervalAfter(engine: types.EngineId, last_ms: i64) i64 {
+    const shortest = minIntervalMs(engine);
+    const dice = std.hash.Wyhash.hash(@backingInt(engine), std.mem.asBytes(&last_ms)) % 31;
+    return shortest + @divTrunc(shortest * @as(i64, @intCast(dice)), 100);
 }
 
 /// Pure exponential backoff calculation (seconds) for circuit breaker cooldown.
@@ -249,7 +257,7 @@ pub const GuardDb = struct {
         }
 
         // Bookings may lie in the future, so both limits are measured from the slot, not from now.
-        const slot_ms = @max(now_ms, if (last_ms > 0) last_ms + minIntervalMs(engine) else 0);
+        const slot_ms = @max(now_ms, if (last_ms > 0) last_ms + intervalAfter(engine, last_ms) else 0);
         const window_opens_ms = if (windowQuota(engine)) |quota| self.windowOpensAt(ename, quota) else 0;
         if (window_opens_ms > slot_ms and window_opens_ms - now_ms > 5_000) {
             return .{ .skip_cooldown = .{
@@ -745,9 +753,9 @@ test "circuit breaker skips during cooldown and recovers after expiry" {
     try t.expectEqual(GuardDecision.proceed, db.reserve(.brave, 1061, 1_061_000, 10_000));
     db.recordOutcome(.brave, .{ .ok = .{ .results = &.{}, .elapsed_ms = 200 } }, 1061, 1_061_000, 0);
 
-    // 500ms later: polite spacing kicks in for Brave (5000ms)
+    // 500ms later: polite spacing kicks in for Brave
     switch (db.reserve(.brave, 1061, 1_061_500, 10_000)) {
-        .wait_ms => |w| try t.expectEqual(@as(u64, 4500), w),
+        .wait_ms => |w| try t.expectEqual(@as(u64, @intCast(intervalAfter(.brave, 1_061_000) - 500)), w),
         else => return error.TestUnexpectedResult,
     }
 }
@@ -856,6 +864,30 @@ test "session token stores, retrieves, updates, and expires" {
     try t.expect(db.getSessionToken(t.allocator, .startpage, 5101) == null);
 }
 
+/// How long each of `n` searches started at `now_ms` waits.
+fn testSlots(comptime n: usize, engine: types.EngineId, now_ms: i64) [n]u64 {
+    var out: [n]u64 = undefined;
+    var at = now_ms;
+    for (&out) |*slot| {
+        slot.* = @intCast(at - now_ms);
+        at += intervalAfter(engine, at);
+    }
+    return out;
+}
+
+test "the interval varies, but never falls below the minimum" {
+    const t = std.testing;
+    var shortest: i64 = std.math.maxInt(i64);
+    var longest: i64 = 0;
+    for (0..500) |i| {
+        const interval = intervalAfter(.brave, 1_000_000 + @as(i64, @intCast(i)) * 7_001);
+        shortest = @min(shortest, interval);
+        longest = @max(longest, interval);
+    }
+    try t.expect(shortest >= 5_000 and shortest < 5_200);
+    try t.expect(longest <= 6_500 and longest > 6_300);
+}
+
 test "searches at the same time get separate slots, and a refused one takes none" {
     const t = std.testing;
     var db = try GuardDb.openInMemory();
@@ -863,13 +895,14 @@ test "searches at the same time get separate slots, and a refused one takes none
 
     // Nothing has answered yet, so only the bookings can keep these apart.
     try t.expectEqual(GuardDecision.proceed, db.reserve(.wikipedia, 100, 100_000, 3_000));
-    try t.expectEqual(GuardDecision{ .wait_ms = 1_000 }, db.reserve(.wikipedia, 100, 100_000, 3_000));
-    try t.expectEqual(GuardDecision{ .wait_ms = 2_000 }, db.reserve(.wikipedia, 100, 100_000, 3_000));
-    try t.expectEqual(GuardDecision{ .skip_spacing = 3_000 }, db.reserve(.wikipedia, 100, 100_000, 1_200));
+    const slots = testSlots(4, .wikipedia, 100_000);
+    try t.expectEqual(GuardDecision{ .wait_ms = slots[1] }, db.reserve(.wikipedia, 100, 100_000, 3_000));
+    try t.expectEqual(GuardDecision{ .wait_ms = slots[2] }, db.reserve(.wikipedia, 100, 100_000, 3_000));
+    try t.expectEqual(GuardDecision{ .skip_spacing = slots[3] }, db.reserve(.wikipedia, 100, 100_000, 1_200));
 
     // The first answer arrives before the later slots and must not free them.
     db.recordOutcome(.wikipedia, .{ .ok = .{ .results = &.{}, .elapsed_ms = 500 } }, 100, 100_500, 0);
-    try t.expectEqual(GuardDecision{ .wait_ms = 2_500 }, db.reserve(.wikipedia, 100, 100_500, 3_000));
+    try t.expectEqual(GuardDecision{ .wait_ms = slots[3] - 500 }, db.reserve(.wikipedia, 100, 100_500, 4_000));
 }
 
 test "an engine is busy after many requests in a few minutes" {
@@ -930,20 +963,21 @@ test "threads sharing one connection never book the same slot" {
     for (&threads, &waits) |*thread, *wait| thread.* = try std.Thread.spawn(.{}, Booker.run, .{ &db, wait });
     for (threads) |thread| thread.join();
     std.mem.sort(u64, &waits, {}, std.sort.asc(u64));
-    for (waits, 0..) |wait, i| try t.expectEqual(@as(u64, i * 1_000), wait);
+    try t.expectEqualSlices(u64, &testSlots(8, .wikipedia, 100_000), &waits);
 }
 
 test "a few searches at once go out together, and the window holds back the rest" {
     var db = try GuardDb.openInMemory();
     defer db.close();
     try std.testing.expectEqual(GuardDecision.proceed, db.reserve(.yahoo_jp, 100, 100_000, 60_000));
-    for (1..10) |i| {
-        try std.testing.expectEqual(GuardDecision{ .wait_ms = i * 200 }, db.reserve(.yahoo_jp, 100, 100_000, 60_000));
+    const slots = testSlots(10, .yahoo_jp, 100_000);
+    for (slots[1..]) |slot| {
+        try std.testing.expectEqual(GuardDecision{ .wait_ms = slot }, db.reserve(.yahoo_jp, 100, 100_000, 60_000));
     }
     try std.testing.expect(db.reserve(.yahoo_jp, 100, 100_000, 60_000) == .skip_cooldown);
     // Later, the next slots open one by one as the first ones leave the window, not all at the same time.
     try std.testing.expectEqual(GuardDecision{ .wait_ms = 2_000 }, db.reserve(.yahoo_jp, 108, 108_000, 60_000));
-    try std.testing.expectEqual(GuardDecision{ .wait_ms = 2_200 }, db.reserve(.yahoo_jp, 108, 108_000, 60_000));
+    try std.testing.expectEqual(GuardDecision{ .wait_ms = 2_000 + slots[1] }, db.reserve(.yahoo_jp, 108, 108_000, 60_000));
 }
 
 test "cached results own their strings" {
