@@ -105,6 +105,10 @@ pub const EngineId = enum {
         };
     }
 
+    pub fn searchesWeb(self: EngineId) bool {
+        return std.mem.eql(u8, self.category(), "general");
+    }
+
     pub fn category(self: EngineId) []const u8 {
         return switch (self) {
             .google, .startpage, .yahoo_jp, .bing, .brave, .mwmbl, .mojeek, .marginalia, .ddg => "general",

@@ -156,7 +156,7 @@ const Batch = struct {
     fn answered(self: *Batch, engine: types.EngineId, outcome: types.EngineOutcome) void {
         const enough = self.enough_results orelse return;
         if (outcome != .ok or outcome.ok.results.len < enough) return;
-        if (!std.mem.eql(u8, engine.category(), "general")) return;
+        if (!engine.searchesWeb()) return;
         self.deadline.bringForward(@max(types.Deadline.nowMs() + grace_ms, self.started_ms + self.at_least_ms));
     }
 };
@@ -349,47 +349,40 @@ pub fn executeSearchWithGuard(
     var site_req = req;
     site_req.query = try withSites(arena, req.query, req.include_domains);
 
-    var primary_tasks: [24]BatchTask = undefined;
-    var primary_count: usize = 0;
-    for (rp.primary()) |eng| {
-        if (primary_count >= primary_tasks.len) break;
-        primary_tasks[primary_count] = .{
-            .engine = eng,
-            .req = if (eng.takesSiteOperator()) site_req else req,
-            .is_japanese = rp.is_japanese,
-        };
-        primary_count += 1;
+    const now = nowWall(io);
+    var tasks: std.ArrayList(BatchTask) = .empty;
+    var web_resting = true;
+    for (rp.primary()) |engine| {
+        try tasks.append(arena, .{ .engine = engine, .req = if (engine.takesSiteOperator()) site_req else req, .is_japanese = rp.is_japanese });
+        if (engine.searchesWeb() and !(guard_ptr != null and guard_ptr.?.isResting(engine, now.sec))) web_resting = false;
+    }
+    var fallback_tasks: std.ArrayList(BatchTask) = .empty;
+    for (rp.fallback()) |engine| {
+        try fallback_tasks.append(arena, .{ .engine = engine, .req = if (engine.takesSiteOperator()) site_req else req, .is_japanese = rp.is_japanese });
     }
 
-    if (try router.docsQuery(arena, req, rp.category)) |query| {
+    if (try router.docsQuery(arena, req, rp.category)) |query| if (guard_ptr == null or !guard_ptr.?.isBusy(.yahoo_jp, now.ms)) {
         var docs_req = req;
         docs_req.query = query;
-        primary_tasks[primary_count] = .{ .engine = .yahoo_jp, .req = docs_req, .is_japanese = rp.is_japanese, .is_docs_query = true };
-        primary_count += 1;
-    }
+        try tasks.append(arena, .{ .engine = .yahoo_jp, .req = docs_req, .is_japanese = rp.is_japanese, .is_docs_query = true });
+    };
 
-    try runTaskBatch(gpa, io, guard_ptr, arena, primary_tasks[0..primary_count], 900, &raw_all, &ok_list, &fail_list);
+    // No point in waiting for the first engines when they are known to be resting.
+    if (web_resting) {
+        try tasks.appendSlice(arena, fallback_tasks.items);
+        fallback_tasks.clearRetainingCapacity();
+    }
+    try runTaskBatch(gpa, io, guard_ptr, arena, tasks.items, if (web_resting) fallback_wait_ms else 900, &raw_all, &ok_list, &fail_list);
 
     var rank_out = try rank.rankResults(gpa, raw_all.items, req, rp.category);
     errdefer rank_out.deinit();
 
     // Small sites and indexes can fill the list on their own, but they are no substitute for a search of the whole web.
     const web_answered = for (ok_list.items) |engine| {
-        if (std.mem.eql(u8, engine.category(), "general")) break true;
+        if (engine.searchesWeb()) break true;
     } else false;
-    if ((!web_answered or rank_out.items.len < @min(req.max_results, 6)) and rp.fallback().len > 0) {
-        var fb_tasks: [16]BatchTask = undefined;
-        var fb_count: usize = 0;
-        for (rp.fallback()) |eng| {
-            if (fb_count >= fb_tasks.len) break;
-            fb_tasks[fb_count] = .{
-                .engine = eng,
-                .req = if (eng.takesSiteOperator()) site_req else req,
-                .is_japanese = rp.is_japanese,
-            };
-            fb_count += 1;
-        }
-        try runTaskBatch(gpa, io, guard_ptr, arena, fb_tasks[0..fb_count], 1_600, &raw_all, &ok_list, &fail_list);
+    if ((!web_answered or rank_out.items.len < @min(req.max_results, 6)) and fallback_tasks.items.len > 0) {
+        try runTaskBatch(gpa, io, guard_ptr, arena, fallback_tasks.items, fallback_wait_ms, &raw_all, &ok_list, &fail_list);
         rank_out.deinit();
         rank_out = try rank.rankResults(gpa, raw_all.items, req, rp.category);
     }
@@ -484,6 +477,9 @@ fn setDestination(raw_all: []types.RawResult, relay: []const u8, url: []const u8
         raw.host = "";
     }
 }
+
+/// Startpage leads the fallback engines and needs about 1.25 seconds.
+const fallback_wait_ms = 1_400;
 
 const BatchTask = struct {
     engine: types.EngineId,

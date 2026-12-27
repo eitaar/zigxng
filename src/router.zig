@@ -243,8 +243,8 @@ test "a technical question is asked again for the documentation" {
 pub fn weight(engine: types.EngineId) f64 {
     return switch (engine) {
         .yahoo_jp, .startpage, .google, .brave, .ddg, .bing => 1.0,
-        .arxiv, .openalex, .europepmc, .dblp, .google_news => 0.5,
-        .mojeek, .mwmbl, .marginalia, .doc_catalog, .wikipedia, .mdn, .stackexchange, .hackernews, .github, .zenn, .qiita, .egov_laws => 0.25,
+        .arxiv, .openalex, .europepmc, .dblp => 0.5,
+        .mojeek, .mwmbl, .marginalia, .google_news, .doc_catalog, .wikipedia, .mdn, .stackexchange, .hackernews, .github, .zenn, .qiita, .egov_laws => 0.25,
     };
 }
 

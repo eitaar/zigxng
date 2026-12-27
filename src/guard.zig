@@ -36,6 +36,10 @@ pub fn windowQuota(engine: types.EngineId) ?WindowQuota {
     };
 }
 
+/// yahoo_jp answered HTTP 429 after about 90 requests in six minutes.
+const busy_requests = 40;
+const busy_window_ms = 5 * 60_000;
+
 /// Sensitive Cookie lease — callers MUST call `deinit` to `secureZero` memory.
 pub const CookieLease = struct {
     header: []u8,
@@ -185,6 +189,18 @@ pub const GuardDb = struct {
         return decision;
     }
 
+    /// Whether the engine has had so many requests lately that the optional ones should stay away from it.
+    pub fn isBusy(self: *GuardDb, engine: types.EngineId, now_ms: i64) bool {
+        const sql = "SELECT COUNT(*) FROM engine_hits WHERE engine = ?1 AND ts_ms > ?2;";
+        var stmt: ?*c.Stmt = null;
+        if (c.sqlite3_prepare_v2(self.db, sql.ptr, @intCast(sql.len), &stmt, null) != c.OK or stmt == null) return false;
+        defer _ = c.sqlite3_finalize(stmt);
+        const ename = engine.name();
+        _ = c.sqlite3_bind_text64(stmt.?, 1, ename.ptr, ename.len, null, c.UTF8);
+        _ = c.sqlite3_bind_int64(stmt.?, 2, now_ms - busy_window_ms);
+        return c.sqlite3_step(stmt.?) == c.ROW and c.sqlite3_column_int64(stmt.?, 0) >= busy_requests;
+    }
+
     /// The engine refused us lately, so nothing at all is sent to it.
     pub fn isResting(self: *GuardDb, engine: types.EngineId, now_sec: i64) bool {
         const sql = "SELECT 1 FROM engine_state WHERE engine = ?1 AND cooldown_until_sec > ?2;";
@@ -263,7 +279,7 @@ pub const GuardDb = struct {
         if (c.sqlite3_prepare_v2(self.db, prune_sql.ptr, @intCast(prune_sql.len), &del, null) == c.OK and del != null) {
             defer _ = c.sqlite3_finalize(del);
             _ = c.sqlite3_bind_text64(del.?, 1, ename.ptr, ename.len, null, c.UTF8);
-            _ = c.sqlite3_bind_int64(del.?, 2, now_ms - window_ms - 5_000);
+            _ = c.sqlite3_bind_int64(del.?, 2, now_ms - @max(window_ms, busy_window_ms) - 5_000);
             _ = c.sqlite3_step(del.?);
         }
     }
@@ -845,6 +861,19 @@ test "searches at the same time get separate slots, and a refused one takes none
     // The first answer arrives before the later slots and must not free them.
     db.recordOutcome(.wikipedia, .{ .ok = .{ .results = &.{}, .elapsed_ms = 500 } }, 100, 100_500, 0);
     try t.expectEqual(GuardDecision{ .wait_ms = 2_500 }, db.reserve(.wikipedia, 100, 100_500, 3_000));
+}
+
+test "an engine is busy after many requests in a few minutes" {
+    var db = try GuardDb.openInMemory();
+    defer db.close();
+    var now_ms: i64 = 1_000_000;
+    for (0..busy_requests) |_| {
+        try std.testing.expect(!db.isBusy(.yahoo_jp, now_ms));
+        now_ms += 2_000;
+        try std.testing.expectEqual(GuardDecision.proceed, db.reserve(.yahoo_jp, @divTrunc(now_ms, 1000), now_ms, 0));
+    }
+    try std.testing.expect(db.isBusy(.yahoo_jp, now_ms));
+    try std.testing.expect(!db.isBusy(.yahoo_jp, now_ms + busy_window_ms));
 }
 
 test "a stopped search keeps its session, and a refused one drops it" {
