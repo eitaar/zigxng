@@ -9,17 +9,18 @@ const has = (name: string) => fs.existsSync(`public/film/${name}`);
 const src = (name: string) => `${site.base}film/${name}`;
 const film = `film-${lang}.mp4`;
 const poster = `poster-${lang}.jpg`;
+const loop = `loop-${lang}.mp4`;
 ---
 {has(film) && has(poster) && (
   <section class="film" id="film" aria-label={t.label}>
     <video class="full" src={src(film)} poster={src(poster)} width="1920" height="1080" controls playsinline preload="none"></video>
     <div class="slit needs-js">
-      {has('loop.mp4')
-        ? <video class="loop" src={src('loop.mp4')} poster={src(poster)} width="1920" height="1080" muted loop playsinline preload="none" aria-hidden="true" tabindex="-1"></video>
+      {has(loop)
+        ? <video class="loop" src={src(loop)} poster={src(poster)} width="1280" height="720" muted loop playsinline preload="none" aria-hidden="true" tabindex="-1"></video>
         : <img class="loop" src={src(poster)} width="1920" height="1080" alt="" loading="lazy" decoding="async" />}
       <div class="bar">
         <button class="btn open" type="button">{t.watch}</button>
-        {has('loop.mp4') && <button class="btn hold" type="button" data-kind="line" data-stop={t.stop} data-play={t.play}>{t.play}</button>}
+        {has(loop) && <button class="btn hold" type="button" data-kind="line" data-stop={t.stop} data-play={t.play}>{t.play}</button>}
       </div>
     </div>
   </section>

@@ -2,7 +2,7 @@
 
 ![ZigXNG: One ranking from many search engines](docs/assets/zigxng-readme-en.png)
 
-[日本語](README.ja.md)
+[日本語](README.ja.md) · [Website](https://iiinno.github.io/zigxng/en/) · [Film (31 seconds)](https://iiinno.github.io/zigxng/film/film-en.mp4)
 
 ZigXNG is a metasearch command for people and AI agents who look things up from a terminal. It asks the search engines that suit your question, merges their answers into one ranking, and tells you which engines did not answer. It is one Linux program written in Zig. It needs no server, no account and no API key.
 

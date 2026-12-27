@@ -2,7 +2,7 @@
 
 ![ZigXNG: 検索先ごとに違う順位を 1 つにまとめる](docs/assets/zigxng-readme-ja.png)
 
-[English](README.md)
+[English](README.md) · [公式サイト](https://iiinno.github.io/zigxng/) · [動画（31 秒）](https://iiinno.github.io/zigxng/film/film-ja.mp4)
 
 ZigXNG は、端末で調べものをする人と AI エージェントのためのメタ検索コマンドです。質問に合う検索先へ同時に聞き、結果を 1 つの順位にまとめ、答えなかった検索先も知らせます。Zig で書いた Linux の実行ファイル 1 つで動きます。常駐サービスも、登録も、API キーも要りません。
 
