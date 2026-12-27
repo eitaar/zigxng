@@ -1,8 +1,6 @@
-//! Google Search pure-HTTP adapter (Zero-Chrome).
-//! Uses `libcurl-impersonate` (Chrome 154 TLS/HTTP2/HTTP3) only.
-//! Detects `/sorry/` and JS walls (`/httpservice/retry/enablejs`, `sg_ss`, `unusual traffic`)
-//! as typed `blocked` failures so `guard.zig` immediately opens the circuit breaker and
-//! protects the user's IP instead of spawning a heavy browser or retrying into a ban.
+//! Google Search, read from the page that Google sends to a browser. No browser runs here.
+//! Google may link its results through `/goto?url=…`, which hides the address of the page. The adapter keeps the link
+//! and the host shown above the title, and `relay.zig` finds the address for the results that are worth it.
 
 const std = @import("std");
 const types = @import("../types.zig");
@@ -10,6 +8,7 @@ const http = @import("../http_client.zig");
 const lexbor = @import("../shared/c_lexbor.zig");
 const js_runner = @import("../js_runner.zig");
 const common = @import("engines.zig");
+const relay = @import("relay.zig");
 
 pub fn search(arena: std.mem.Allocator, req: types.SearchRequest, is_japanese: bool) !types.EngineOutcome {
     const encoded = try common.urlEncode(arena, req.query);
@@ -37,7 +36,7 @@ pub fn search(arena: std.mem.Allocator, req: types.SearchRequest, is_japanese: b
         .deadline = req.deadline,
         .proxy = req.proxy,
         .cookie_header = req.cookie_header,
-        .impersonate = true,
+        .identity = req.identity,
         .headers = &headers,
     }) catch |err| return common.mapHttpError(.google, err);
 
@@ -63,7 +62,7 @@ pub fn search(arena: std.mem.Allocator, req: types.SearchRequest, is_japanese: b
         } };
     }
 
-    // Layer 3 in-process QuickJS-NG + lexbor attempt (64 MiB / 500 ms / zero network).
+    // In-process QuickJS-NG + lexbor attempt (64 MiB / 500 ms / zero network).
     if (js_runner.evaluateInProcess(arena, resp.body, resp.final_url)) |js_res| {
         items = try parseHtml(arena, js_res.html);
         if (items.len > 0) {
@@ -79,14 +78,16 @@ pub fn search(arena: std.mem.Allocator, req: types.SearchRequest, is_japanese: b
         std.mem.indexOf(u8, resp.body, "sg_ss") != null or
         std.mem.indexOf(u8, resp.body, "unusual traffic") != null)
     {
-        return .{ .err = .{ .engine = .google, .kind = .blocked, .detail = "Google JS challenge wall (zero-Chrome policy: backing off)", .http_status = 200, .elapsed_ms = resp.elapsed_ms } };
+        return .{ .err = .{ .engine = .google, .kind = .blocked, .detail = "Google asks for a browser that runs its scripts", .http_status = 200, .elapsed_ms = resp.elapsed_ms } };
     }
 
     return .{ .err = .{ .engine = .google, .kind = .parser_broken, .detail = "HTTP 200 but 0 organic results extracted", .http_status = 200, .elapsed_ms = resp.elapsed_ms } };
 }
 
+const goto_path = "/goto?url=";
+
 fn isInternalGoogleUrl(href: []const u8) bool {
-    if (std.mem.startsWith(u8, href, "/url?q=")) return false;
+    if (std.mem.startsWith(u8, href, "/url?q=") or std.mem.startsWith(u8, href, goto_path)) return false;
     if (std.mem.startsWith(u8, href, "/")) return true;
     if (std.mem.indexOf(u8, href, "google.com") != null or
         std.mem.indexOf(u8, href, "google.co.jp") != null or
@@ -126,10 +127,19 @@ pub fn parseHtml(arena: std.mem.Allocator, html: []const u8) ![]types.RawResult 
         const href = matched_href orelse continue;
         const title = matched_title orelse continue;
 
+        var url = href;
+        var host: []const u8 = "";
+        if (std.mem.startsWith(u8, href, goto_path)) {
+            const cites = lexbor.findSelectors(arena, card, "cite", 1) catch &.{};
+            if (cites.len == 0) continue;
+            host = relay.hostFromCite(try common.nodeText(arena, cites[0])) orelse continue;
+            url = try std.fmt.allocPrint(arena, "https://www.google.com{s}", .{href});
+        }
+
         // Avoid duplicate extraction when `div.g` is nested inside `div.MjjYud`.
         var dup = false;
         for (out.items) |existing| {
-            if (std.mem.eql(u8, existing.url, href)) {
+            if (std.mem.eql(u8, existing.url, url)) {
                 dup = true;
                 break;
             }
@@ -143,7 +153,8 @@ pub fn parseHtml(arena: std.mem.Allocator, html: []const u8) ![]types.RawResult 
             "";
 
         try out.append(arena, .{
-            .url = try arena.dupe(u8, href),
+            .url = try arena.dupe(u8, url),
+            .host = host,
             .title = title,
             .content = snippet,
             .engine = .google,
@@ -190,4 +201,19 @@ test "parses Google desktop organic card HTML" {
     try std.testing.expectEqualStrings("https://ziglang.org/", items[0].url);
     try std.testing.expectEqualStrings("Zig Programming Language", items[0].title);
     try std.testing.expectEqualStrings("Zig is a general-purpose programming language.", items[0].content);
+}
+
+test "a link that hides the page keeps its host" {
+    const sample =
+        \\<div class="MjjYud"><div class="tF2Cxc"><a href="/goto?url=CAESabc&amp;x=1"><h3>Comptime</h3>
+        \\<cite>https://zig.guide<span> › language-basics › comptime</span></cite></a>
+        \\<div class="VwiC3b">Values known at compile time.</div></div></div>
+    ;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const items = try parseHtml(arena.allocator(), sample);
+    try std.testing.expectEqual(1, items.len);
+    try std.testing.expectEqualStrings("https://www.google.com/goto?url=CAESabc&x=1", items[0].url);
+    try std.testing.expectEqualStrings("zig.guide", items[0].host);
+    try std.testing.expectEqual(.google, relay.engineOf(items[0].url).?);
 }

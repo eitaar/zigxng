@@ -109,6 +109,14 @@ pub const EngineId = enum {
         return std.mem.eql(u8, self.category(), "general");
     }
 
+    /// Whether the engine is asked for a page meant for browsers, not for a public API.
+    pub fn servesBrowsers(self: EngineId) bool {
+        return switch (self) {
+            .google, .startpage, .yahoo_jp, .bing, .brave, .mojeek, .ddg, .google_news => true,
+            else => false,
+        };
+    }
+
     pub fn category(self: EngineId) []const u8 {
         return switch (self) {
             .google, .startpage, .yahoo_jp, .bing, .brave, .mwmbl, .mojeek, .marginalia, .ddg => "general",
@@ -261,6 +269,23 @@ pub const Deadline = struct {
     }
 };
 
+/// The browser that a request to a search page looks like: its TLS and HTTP/2 traits and its headers. Desktop browsers
+/// only, because the engines answer a phone with another page.
+pub const Identity = enum {
+    chrome,
+    firefox,
+    safari,
+
+    /// The one to try after this one was refused.
+    pub fn next(self: Identity) Identity {
+        return switch (self) {
+            .chrome => .firefox,
+            .firefox => .safari,
+            .safari => .chrome,
+        };
+    }
+};
+
 pub const SearchRequest = struct {
     query: []const u8,
     max_results: usize = 10,
@@ -286,6 +311,8 @@ pub const SearchRequest = struct {
     state_dir: ?[]const u8 = null,
     /// Per-engine Cookie header injected by `runner.zig` from `guard.zig` (never logged).
     cookie_header: ?[]const u8 = null,
+    /// Set by `runner.zig`: the browser this engine answered last.
+    identity: Identity = .chrome,
     /// Per-engine session/CSRF token injected by `runner.zig` from `guard.zig` (e.g., Startpage `sc`).
     session_token: ?[]const u8 = null,
 };

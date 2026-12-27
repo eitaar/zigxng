@@ -38,7 +38,7 @@ pub fn search(arena: std.mem.Allocator, req: types.SearchRequest) !types.EngineO
         .timeout_ms = req.timeout_ms,
         .deadline = req.deadline,
         .proxy = req.proxy,
-        .impersonate = false,
+        .identity = null,
         .user_agent = http.api_user_agent,
         .headers = &headers,
         .max_body_bytes = max_body_bytes,

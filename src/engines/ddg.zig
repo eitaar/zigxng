@@ -40,7 +40,7 @@ pub fn search(arena: std.mem.Allocator, req: types.SearchRequest, is_japanese: b
         .deadline = req.deadline,
         .proxy = req.proxy,
         .cookie_header = if (cookie_hdr.len > 0) cookie_hdr else null,
-        .impersonate = true,
+        .identity = req.identity,
         .headers = &init_headers,
     }) catch |err| return common.mapHttpError(.ddg, err);
 
@@ -76,7 +76,7 @@ pub fn search(arena: std.mem.Allocator, req: types.SearchRequest, is_japanese: b
         .deadline = req.deadline,
         .proxy = req.proxy,
         .cookie_header = if (cookie_hdr.len > 0) cookie_hdr else null,
-        .impersonate = true,
+        .identity = req.identity,
         .headers = &djs_headers,
     }) catch |err| return common.mapHttpError(.ddg, err);
 

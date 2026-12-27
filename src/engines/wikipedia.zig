@@ -79,7 +79,7 @@ fn fetchWiki(
         .timeout_ms = req.timeout_ms,
         .deadline = req.deadline,
         .proxy = req.proxy,
-        .impersonate = false,
+        .identity = null,
         .user_agent = http.api_user_agent,
         .headers = &headers,
     }) catch |err| return common.mapHttpError(.wikipedia, err);

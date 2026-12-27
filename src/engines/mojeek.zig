@@ -31,7 +31,7 @@ pub fn search(arena: std.mem.Allocator, req: types.SearchRequest, is_japanese: b
         .deadline = req.deadline,
         .proxy = req.proxy,
         .cookie_header = cookie_hdr,
-        .impersonate = true,
+        .identity = req.identity,
         .headers = &headers,
     }) catch |err| return common.mapHttpError(.mojeek, err);
 

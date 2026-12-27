@@ -28,6 +28,7 @@ pub const wikipedia = @import("wikipedia.zig");
 pub const github = @import("github.zig");
 pub const zenn = @import("zenn.zig");
 pub const qiita = @import("qiita.zig");
+pub const relay = @import("relay.zig");
 
 pub fn runEngine(
     arena: std.mem.Allocator,

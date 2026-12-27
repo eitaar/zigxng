@@ -1,5 +1,5 @@
 //! Minimal libcurl-impersonate HTTP client for ZigXNG search engines (Layer 1 & Layer 2).
-//! - Chrome 154 TLS/HTTP2/HTTP3 impersonation by default for HTML SERP engines.
+//! - Looks like Chrome 154, Firefox 160 or Safari 27 to the engines that serve pages for browsers.
 //! - Captures `Retry-After` (seconds) and `Set-Cookie` response headers for `guard.zig`.
 //! - Supports per-engine Cookie Jar injection (`cookie_header`).
 
@@ -72,8 +72,8 @@ pub const FetchOpts = struct {
     cookie_header: ?[]const u8 = null,
     /// Additional `Name: Value` header lines.
     headers: []const []const u8 = &.{},
-    /// Enable libcurl-impersonate Chrome 154 fingerprint.
-    impersonate: bool = true,
+    /// The browser to look like. Null for public APIs.
+    identity: ?types.Identity = .chrome,
     /// Force HTTP/1.1 (e.g., Startpage drops Anubis PoW difficulty from 6 to 4 on HTTP/1.1).
     http1_only: bool = false,
     /// Optional POST body (`application/x-www-form-urlencoded` etc.). When non-null, sends POST.
@@ -250,7 +250,7 @@ const pool = struct {
         const end = std.mem.indexOfAnyPos(u8, url, host_at, "/?#") orelse url.len;
         var hash: std.hash.Wyhash = .init(0);
         hash.update(url[0..end]);
-        hash.update(&.{ 0, @intFromBool(opts.http1_only), @intFromBool(opts.impersonate) });
+        hash.update(&.{ 0, @intFromBool(opts.http1_only), if (opts.identity) |identity| @backingInt(identity) else 0xff });
         hash.update(opts.proxy orelse "");
         return hash.final();
     }
@@ -313,6 +313,15 @@ fn perform(multi: *Multi, handle: *c.CURL, deadline: ?*const types.Deadline) Err
     return message.data.result;
 }
 
+/// The newest of each browser in libcurl-impersonate, with the headers that browser sends.
+fn profileOf(identity: types.Identity) [:0]const u8 {
+    return switch (identity) {
+        .chrome => "chrome154:yes",
+        .firefox => "firefox160:yes",
+        .safari => "safari270:yes",
+    };
+}
+
 /// A site that refused, or asked for proof, gets a new connection next time.
 fn isRefusal(status: c_long) bool {
     return status == 429 or status == 403 or status == 202;
@@ -334,8 +343,8 @@ fn fetch(allocator: std.mem.Allocator, url: []const u8, opts: FetchOpts) Error!H
     const handle = c.curl_easy_init() orelse return error.CurlInit;
     defer c.curl_easy_cleanup(handle);
 
-    if (opts.impersonate) {
-        _ = c.curl_easy_setopt(handle, c.OPT_IMPERSONATE, @as([*:0]const u8, "chrome154:yes"));
+    if (opts.identity) |identity| {
+        _ = c.curl_easy_setopt(handle, c.OPT_IMPERSONATE, profileOf(identity).ptr);
     }
 
     const url_z = try dupeZ(allocator, url);
@@ -543,4 +552,18 @@ test "a header line replaces the one Chrome sends for a typed address" {
     try t.expect(std.ascii.findIgnoreCase(seen, "sec-fetch-site: same-origin") != null);
     try t.expect(std.ascii.findIgnoreCase(seen, "sec-fetch-site: none") == null);
     try t.expectEqual(1, std.mem.count(u8, seen, "Sec-Fetch-Mode: navigate") + std.mem.count(u8, seen, "sec-fetch-mode: navigate"));
+}
+
+test "each identity sends its own User-Agent over its own connection" {
+    const t = std.testing;
+    var site: TestSite = try .open();
+    defer _ = TestSite.linux.close(site.fd);
+    const thread = try std.Thread.spawn(.{}, TestSite.serve, .{ &site, 3 });
+    for ([_]types.Identity{ .chrome, .firefox, .safari }, [_][]const u8{ "Chrome/154", "Firefox/160", "Version/27" }) |identity, mark| {
+        // A refusal closes the connection, and the test site serves one at a time.
+        try t.expectEqual(429, try site.get("/429", .{ .identity = identity }));
+        try t.expect(std.mem.indexOf(u8, site.seen[0..site.seen_len], mark) != null);
+    }
+    try t.expectEqual(3, site.accepted);
+    thread.join();
 }

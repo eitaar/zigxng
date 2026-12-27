@@ -164,6 +164,13 @@ const Batch = struct {
 /// How long a search may be held up by the spacing of an engine that it can do without.
 const max_spacing_ms = 600;
 
+/// Less time than this is not enough for a second request.
+const min_retry_ms = 300;
+
+fn wasRefused(outcome: types.EngineOutcome) bool {
+    return outcome == .err and (outcome.err.kind == .blocked or outcome.err.kind == .rate_limited);
+}
+
 const WorkerSlot = struct {
     allocator: std.mem.Allocator,
     batch: *Batch,
@@ -267,28 +274,22 @@ const WorkerSlot = struct {
         var req_local = self.req;
         req_local.timeout_ms = effectiveTimeoutMs(self.engine, self.req.timeout_ms);
         req_local.deadline = &self.batch.deadline;
-        var cookie_lease: ?guard.CookieLease = null;
-        defer if (cookie_lease) |*cl| cl.deinit(self.allocator);
-        var token_lease: ?guard.CookieLease = null;
-        defer if (token_lease) |*tl| tl.deinit(self.allocator);
-        if (!is_local) {
-            if (self.guard_db) |db| {
-                cookie_lease = db.getCookieHeader(self.allocator, self.engine, t0.sec);
-                if (cookie_lease) |cl| req_local.cookie_header = cl.header;
-                token_lease = db.getSessionToken(self.allocator, self.engine, t0.sec);
-                if (token_lease) |tl| req_local.session_token = tl.header;
+        if (self.guard_db) |db| if (self.engine.servesBrowsers()) {
+            req_local.identity = db.identityFor(self.engine);
+        };
+        var res = self.request(alloc, req_local, t0.sec);
+        if (self.guard_db) |db| if (self.engine.servesBrowsers() and wasRefused(res)) {
+            // The site did not like the browser, or has seen enough of it. Ask once more as another one, with a new
+            // connection and without the old cookies.
+            db.forgetSession(self.engine);
+            req_local.identity = db.changeIdentity(self.engine, req_local.identity);
+            if (self.batch.deadline.leftMs() > min_retry_ms) {
+                db.countRequest(self.engine, nowWall(self.io).ms);
+                const second = self.request(alloc, req_local, t0.sec);
+                if (wasRefused(second)) _ = db.changeIdentity(self.engine, req_local.identity);
+                // A network error says less about the engine than the refusal before it.
+                if (second == .ok or wasRefused(second) or second.err.kind == .empty) res = second;
             }
-        }
-
-        // Execute HTTP fetch + HTML/JSON parsing in a scratch arena that frees immediately
-        // once compact RawResults are copied out, preventing multi-MB peak RSS buildup across threads.
-        const res = blk: {
-            var scratch = std.heap.ArenaAllocator.init(self.allocator);
-            defer scratch.deinit();
-            const raw_res = engines.runEngine(scratch.allocator(), self.engine, req_local, self.is_japanese) catch |err|
-                types.EngineOutcome{ .err = .{ .engine = self.engine, .kind = .network, .detail = @errorName(err) } };
-            break :blk cloneOutcomeCompact(alloc, raw_res, t0.sec) catch
-                types.EngineOutcome{ .err = .{ .engine = self.engine, .kind = .network, .detail = "OutOfMemory" } };
         };
 
         if (!is_local) {
@@ -310,6 +311,30 @@ const WorkerSlot = struct {
 
         self.outcome = keepRecent(alloc, res, self.engine, self.req.time_range, t0.sec);
         self.arena_owner = arena;
+    }
+
+    /// Asks the engine once, with the cookies and the token of its session.
+    fn request(self: *WorkerSlot, alloc: std.mem.Allocator, req: types.SearchRequest, now_sec: i64) types.EngineOutcome {
+        var req_local = req;
+        var cookie_lease: ?guard.CookieLease = null;
+        defer if (cookie_lease) |*cl| cl.deinit(self.allocator);
+        var token_lease: ?guard.CookieLease = null;
+        defer if (token_lease) |*tl| tl.deinit(self.allocator);
+        if (self.engine != .doc_catalog) if (self.guard_db) |db| {
+            cookie_lease = db.getCookieHeader(self.allocator, self.engine, now_sec);
+            if (cookie_lease) |cl| req_local.cookie_header = cl.header;
+            token_lease = db.getSessionToken(self.allocator, self.engine, now_sec);
+            if (token_lease) |tl| req_local.session_token = tl.header;
+        };
+
+        // The page is fetched and parsed in memory that is freed as soon as the results are copied out of it, so that
+        // the engines do not all hold their pages at the same time.
+        var scratch = std.heap.ArenaAllocator.init(self.allocator);
+        defer scratch.deinit();
+        const outcome = engines.runEngine(scratch.allocator(), self.engine, req_local, self.is_japanese) catch |err|
+            types.EngineOutcome{ .err = .{ .engine = self.engine, .kind = .network, .detail = @errorName(err) } };
+        return cloneOutcomeCompact(alloc, outcome, now_sec) catch
+            .{ .err = .{ .engine = self.engine, .kind = .network, .detail = "OutOfMemory" } };
     }
 
     fn deinit(self: *WorkerSlot) void {
@@ -440,42 +465,48 @@ fn findDestinations(
     raw_all: []types.RawResult,
 ) bool {
     const now = nowWall(io);
-    var unknown: [relay_limit]struct { relay: []const u8, key: ?[]const u8 } = undefined;
+    var unknown: [relay_limit]struct { engine: types.EngineId, relay: []const u8, key: ?[]const u8 } = undefined;
     var count: usize = 0;
     var changed = false;
     for (ranked) |result| {
-        if (!engines.brave.isRelay(result.url)) continue;
+        const engine = engines.relay.engineOf(result.url) orelse continue;
         const key = destinationKey(arena, raw_all, result.url);
-        if (key) |k| if (guard_ptr) |db| if (db.getCachedResults(arena, .brave, k, now.sec)) |hit| {
+        if (key) |k| if (guard_ptr) |db| if (db.getCachedResults(arena, engine, k, now.sec)) |hit| {
             setDestination(raw_all, result.url, hit[0].url);
             changed = true;
             continue;
         };
-        if (count == unknown.len) continue;
-        unknown[count] = .{ .relay = result.url, .key = key };
+        if (count == unknown.len or (guard_ptr != null and guard_ptr.?.isResting(engine, now.sec))) continue;
+        unknown[count] = .{ .engine = engine, .relay = result.url, .key = key };
         count += 1;
     }
-    if (guard_ptr) |db| if (db.isResting(.brave, now.sec)) return changed;
 
     var deadline: types.Deadline = .{};
     deadline.bringForward(types.Deadline.nowMs() + relay_budget_ms);
+    var stopped: std.EnumSet(types.EngineId) = .empty;
     for (unknown[0..count], 0..) |item, i| {
+        if (stopped.contains(item.engine)) continue;
         if (i > 0) std.Io.sleep(io, .fromMilliseconds(relay_pause_ms), .awake) catch break;
         if (deadline.leftMs() <= 0) break;
-        const url = switch (engines.brave.destination(arena, item.relay, .{ .timeout_ms = 900, .deadline = &deadline, .proxy = req.proxy })) {
+        const identity: types.Identity = if (guard_ptr) |db| db.identityFor(item.engine) else .chrome;
+        const url = switch (engines.relay.destination(arena, item.relay, .{ .timeout_ms = 900, .deadline = &deadline, .proxy = req.proxy, .identity = identity })) {
             .found => |url| url,
             .unknown => continue,
-            .failed => break,
+            .failed => {
+                stopped.insert(item.engine);
+                continue;
+            },
             .refused => |failure| {
                 const at = nowWall(io);
-                if (guard_ptr) |db| db.recordOutcome(.brave, .{ .err = failure }, at.sec, at.ms, failure.retry_after_sec);
-                break;
+                if (guard_ptr) |db| db.recordOutcome(item.engine, .{ .err = failure }, at.sec, at.ms, failure.retry_after_sec);
+                stopped.insert(item.engine);
+                continue;
             },
         };
         setDestination(raw_all, item.relay, url);
         changed = true;
         if (item.key) |k| if (guard_ptr) |db| {
-            const entry: types.RawResult = .{ .url = url, .title = "", .content = "", .engine = .brave, .position = 1 };
+            const entry: types.RawResult = .{ .url = url, .title = "", .content = "", .engine = item.engine, .position = 1 };
             db.putCachedResults(gpa, k, &.{entry}, now.sec, relay_ttl_secs);
         };
     }
@@ -489,10 +520,10 @@ fn destinationKey(arena: std.mem.Allocator, raw_all: []const types.RawResult, re
         if (std.mem.eql(u8, raw.url, relay)) break raw;
     } else return null;
     for (raw_all) |other| {
-        if (engines.brave.isRelay(other.url) and !std.mem.eql(u8, other.url, relay) and
+        if (engines.relay.engineOf(other.url) == raw.engine and !std.mem.eql(u8, other.url, relay) and
             std.mem.eql(u8, other.host, raw.host) and std.mem.eql(u8, other.title, raw.title)) return null;
     }
-    return std.fmt.allocPrint(arena, "brave-destination|{s}|{s}", .{ raw.host, raw.title }) catch null;
+    return std.fmt.allocPrint(arena, "{s}-destination|{s}|{s}", .{ raw.engine.name(), raw.host, raw.title }) catch null;
 }
 
 fn setDestination(raw_all: []types.RawResult, relay: []const u8, url: []const u8) void {

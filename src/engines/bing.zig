@@ -21,7 +21,7 @@ pub fn search(arena: std.mem.Allocator, req: types.SearchRequest, is_japanese: b
         .deadline = req.deadline,
         .proxy = req.proxy,
         .cookie_header = req.cookie_header,
-        .impersonate = true,
+        .identity = req.identity,
         .headers = &headers,
     }) catch |err| return common.mapHttpError(.bing, err);
 

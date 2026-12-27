@@ -27,7 +27,7 @@ pub fn search(arena: std.mem.Allocator, req: types.SearchRequest) !types.EngineO
         .deadline = req.deadline,
         .proxy = req.proxy,
         .cookie_header = req.cookie_header,
-        .impersonate = true,
+        .identity = req.identity,
         .headers = &headers,
     }) catch |err| return common.mapHttpError(.yahoo_jp, err);
 

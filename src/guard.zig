@@ -139,6 +139,10 @@ const schema_sql: [:0]const u8 =
     \\  ts_ms INTEGER NOT NULL
     \\);
     \\CREATE INDEX IF NOT EXISTS idx_engine_hits_engine_ts ON engine_hits(engine, ts_ms);
+    \\CREATE TABLE IF NOT EXISTS engine_identities (
+    \\  engine TEXT PRIMARY KEY,
+    \\  identity TEXT NOT NULL
+    \\);
     \\CREATE TABLE IF NOT EXISTS engine_tokens (
     \\  engine TEXT PRIMARY KEY,
     \\  token TEXT NOT NULL,
@@ -343,7 +347,7 @@ pub const GuardDb = struct {
         self.putSessionToken(engine, token orelse "", now_sec, default_token_ttl_secs);
     }
 
-    fn forgetSession(self: *GuardDb, engine: types.EngineId) void {
+    pub fn forgetSession(self: *GuardDb, engine: types.EngineId) void {
         const ename = engine.name();
         for ([_][]const u8{ "DELETE FROM engine_cookies WHERE engine = ?1;", "DELETE FROM engine_tokens WHERE engine = ?1;" }) |sql| {
             var stmt: ?*c.Stmt = null;
@@ -386,6 +390,44 @@ pub const GuardDb = struct {
         _ = c.sqlite3_bind_int64(stmt.?, 4, consec);
         _ = c.sqlite3_bind_text64(stmt.?, 5, reason.ptr, reason.len, null, c.UTF8);
         _ = c.sqlite3_step(stmt.?);
+    }
+
+    /// The browser that the engine has not refused last.
+    pub fn identityFor(self: *GuardDb, engine: types.EngineId) types.Identity {
+        const sql = "SELECT identity FROM engine_identities WHERE engine = ?1;";
+        var stmt: ?*c.Stmt = null;
+        if (c.sqlite3_prepare_v2(self.db, sql.ptr, @intCast(sql.len), &stmt, null) != c.OK or stmt == null) return .chrome;
+        defer _ = c.sqlite3_finalize(stmt);
+        const ename = engine.name();
+        _ = c.sqlite3_bind_text64(stmt.?, 1, ename.ptr, ename.len, null, c.UTF8);
+        if (c.sqlite3_step(stmt.?) != c.ROW) return .chrome;
+        const ptr = c.sqlite3_column_text(stmt.?, 0) orelse return .chrome;
+        const len = c.sqlite3_column_bytes(stmt.?, 0);
+        return std.meta.stringToEnum(types.Identity, ptr[0..@intCast(@max(len, 0))]) orelse .chrome;
+    }
+
+    /// The engine refused `refused`. Returns the browser to ask as from now on. Another search may have changed it
+    /// already; then that choice stays.
+    pub fn changeIdentity(self: *GuardDb, engine: types.EngineId, refused: types.Identity) types.Identity {
+        const current = self.identityFor(engine);
+        if (current != refused) return current;
+        const next = refused.next();
+        const sql = "INSERT INTO engine_identities (engine, identity) VALUES (?1, ?2) ON CONFLICT(engine) DO UPDATE SET identity = excluded.identity;";
+        var stmt: ?*c.Stmt = null;
+        if (c.sqlite3_prepare_v2(self.db, sql.ptr, @intCast(sql.len), &stmt, null) != c.OK or stmt == null) return next;
+        defer _ = c.sqlite3_finalize(stmt);
+        const ename = engine.name();
+        const iname = @tagName(next);
+        _ = c.sqlite3_bind_text64(stmt.?, 1, ename.ptr, ename.len, null, c.UTF8);
+        _ = c.sqlite3_bind_text64(stmt.?, 2, iname.ptr, iname.len, null, c.UTF8);
+        _ = c.sqlite3_step(stmt.?);
+        return next;
+    }
+
+    /// Counts a request that was sent without a booking.
+    pub fn countRequest(self: *GuardDb, engine: types.EngineId, now_ms: i64) void {
+        self.touchLastRequest(engine.name(), now_ms);
+        if (windowQuota(engine)) |q| self.recordHit(engine.name(), now_ms, q.window_ms);
     }
 
     /// An answer that was already on its way must not end a cooldown that another request has just started.
@@ -718,6 +760,19 @@ pub fn openDefault(allocator: std.mem.Allocator, io: std.Io, state_dir: ?[]const
     const db_path = std.fmt.allocPrintSentinel(allocator, "{s}/{s}", .{ dir_path, db_file_name }, 0) catch return null;
     defer allocator.free(db_path);
     return GuardDb.open(db_path) catch null;
+}
+
+test "a refused identity is followed by the next, once per refusal" {
+    const t = std.testing;
+    var db: GuardDb = try .openInMemory();
+    defer db.close();
+    try t.expectEqual(.chrome, db.identityFor(.brave));
+    try t.expectEqual(.firefox, db.changeIdentity(.brave, .chrome));
+    // A second search that was refused as Chrome at the same time.
+    try t.expectEqual(.firefox, db.changeIdentity(.brave, .chrome));
+    try t.expectEqual(.safari, db.changeIdentity(.brave, .firefox));
+    try t.expectEqual(.chrome, db.changeIdentity(.brave, .safari));
+    try t.expectEqual(.chrome, db.identityFor(.ddg));
 }
 
 test "exponential backoff respects Retry-After and caps" {
