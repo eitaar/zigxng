@@ -8,6 +8,7 @@ const std = @import("std");
 const types = @import("types.zig");
 const router = @import("router.zig");
 const text = @import("text.zig");
+const Words = @import("words.zig").Words;
 
 /// Small, so that the first place of an engine is worth clearly more than its tenth.
 const rrf_k: f64 = 6.0;
@@ -220,15 +221,20 @@ pub fn domainMatches(host: []const u8, filter: []const u8) bool {
 }
 
 /// Agents need the primary source, but search engines often put articles about it first.
-fn siteMultiplier(query: []const u8, domain: []const u8) f64 {
+fn siteMultiplier(query: []const u8, words: Words, domain: []const u8) f64 {
     for ([_][]const u8{ "chiebukuro.yahoo.co.jp", "oshiete.goo.ne.jp", "okwave.jp", "r-jc.jp" }) |forum| {
         if (domainMatches(domain, forum)) return 0.5;
     }
+    // Among this many words, one that is also the name of a site proves nothing, nor does a university.
+    if (words.isLong()) return if (isReference(domain)) 1.5 else 1.0;
     if (isNamedIn(query, domain)) return 2.0;
     for ([_][]const u8{ ".go.jp", ".lg.jp", ".ac.jp", ".gov", ".mil", ".int", ".edu" }) |ending| {
         if (std.ascii.endsWithIgnoreCase(domain, ending)) return 1.5;
     }
-    if (isJapaneseMunicipality(domain)) return 1.5;
+    return if (isJapaneseMunicipality(domain) or isReference(domain)) 1.5 else 1.0;
+}
+
+fn isReference(domain: []const u8) bool {
     const references = [_][]const u8{
         "docs.rs",               "doc.rust-lang.org", "developer.mozilla.org", "cppreference.com",      "man7.org",
         "rfc-editor.org",        "w3.org",            "kernel.org",            "freedesktop.org",       "arxiv.org",
@@ -236,9 +242,17 @@ fn siteMultiplier(query: []const u8, domain: []const u8) f64 {
         "developer.android.com",
     };
     for (references) |reference| {
-        if (domainMatches(domain, reference)) return 1.5;
+        if (domainMatches(domain, reference)) return true;
     }
-    return 1.0;
+    return false;
+}
+
+/// How far the place of a result counts for a long query. brave understands such a query. The other engines match
+/// words, and a result with few of the words belongs to another subject.
+fn trust(words: Words, item: types.RawResult) f64 {
+    if (!words.isLong()) return 1.0;
+    if (item.engine == .brave) return 2.0;
+    return 0.5 + words.share(&.{ item.title, item.content, item.url });
 }
 
 /// Whether the site carries the name of something in the query: nginx.org for "nginx try_files", irs.gov for
@@ -359,15 +373,6 @@ pub fn isSafeResultUrl(url: []const u8) bool {
     return true;
 }
 
-fn containsIgnoreCase(haystack: []const u8, needle: []const u8) bool {
-    if (needle.len == 0 or needle.len > haystack.len) return false;
-    var i: usize = 0;
-    while (i + needle.len <= haystack.len) : (i += 1) {
-        if (std.ascii.eqlIgnoreCase(haystack[i .. i + needle.len], needle)) return true;
-    }
-    return false;
-}
-
 /// Engines that rank the whole web have judged the text of a page already, and match across languages.
 /// The others return something for any query, so a result without a single word of it is noise.
 fn isNoise(query: []const u8, page: Page) bool {
@@ -378,7 +383,7 @@ fn isNoise(query: []const u8, page: Page) bool {
     var counted: usize = 0;
     while (words.next()) |word| {
         if (word.len < 2 or std.mem.startsWith(u8, word, "site:")) continue;
-        if (containsIgnoreCase(page.title, word) or containsIgnoreCase(page.content, word) or containsIgnoreCase(page.url, word)) return false;
+        for ([_][]const u8{ page.title, page.content, page.url }) |part| if (std.ascii.findIgnoreCase(part, word) != null) return false;
         counted += 1;
     }
     return counted > 0;
@@ -395,7 +400,7 @@ const Page = struct {
     published_date: ?[]const u8,
     engines: std.ArrayList(types.EngineId) = .empty,
     positions: std.ArrayList(usize) = .empty,
-    /// Lists that already gave the page a score: the engines, and the engines asked for the documentation.
+    /// Lists that already gave the page a score: the engines, and the engines asked a second time.
     scored_by: [2]std.EnumSet(types.EngineId) = @splat(.empty),
     score: f64 = 0.0,
 
@@ -452,6 +457,7 @@ const max_snippet_bytes = 900;
 fn fuse(arena: std.mem.Allocator, raw_items: []const types.RawResult, req: types.SearchRequest) ![]Page {
     var pages: std.ArrayList(Page) = .empty;
     var by_key: std.StringHashMapUnmanaged(usize) = .empty;
+    const words: Words = .of(req.query);
 
     // Results that hide their page come last, so that they can join a page that is already known.
     for ([_]bool{ false, true }) |relayed| for (raw_items) |item| {
@@ -481,7 +487,7 @@ fn fuse(arena: std.mem.Allocator, raw_items: []const types.RawResult, req: types
         const page = &pages.items[index];
         page.content = try joinSnippets(arena, page.content, item.content);
         if (page.published_date == null) page.published_date = item.published_date;
-        const scored_by = &page.scored_by[@intFromBool(item.from_docs_query)];
+        const scored_by = &page.scored_by[@intFromBool(item.from_second_query)];
         if (scored_by.contains(item.engine)) continue;
         scored_by.insert(item.engine);
         if (std.mem.indexOfScalar(types.EngineId, page.engines.items, item.engine) == null) {
@@ -489,12 +495,12 @@ fn fuse(arena: std.mem.Allocator, raw_items: []const types.RawResult, req: types
             try page.positions.append(arena, item.position);
         }
         const position: f64 = @floatFromInt(@max(item.position, 1));
-        page.score += router.weight(item.engine) / (rrf_k + position);
+        page.score += router.weight(item.engine) * trust(words, item) / (rrf_k + position);
     };
 
     const wants_japanese = router.containsJapanese(req.query) or (req.language != null and std.ascii.startsWithIgnoreCase(req.language.?, "ja"));
     for (pages.items) |*page| {
-        page.score *= siteMultiplier(req.query, page.domain);
+        page.score *= siteMultiplier(req.query, words, page.domain);
         if (!wants_japanese and (router.containsJapanese(page.title) or router.containsJapanese(page.content))) page.score *= 0.5;
         if (isNoise(req.query, page.*)) page.score *= 0.3;
     }
@@ -556,7 +562,7 @@ test "the documentation query is a list of its own, and an English question pref
         .{ .url = "https://qiita.example/a", .title = "nginx の try_files", .content = "", .engine = .yahoo_jp, .position = 1 },
         .{ .url = "https://blog.example/b", .title = "nginx try_files", .content = "", .engine = .yahoo_jp, .position = 2 },
         .{ .url = "https://docs.example/c", .title = "Module core", .content = "", .engine = .yahoo_jp, .position = 3 },
-        .{ .url = "https://docs.example/c", .title = "Module core", .content = "", .engine = .yahoo_jp, .position = 1, .from_docs_query = true },
+        .{ .url = "https://docs.example/c", .title = "Module core", .content = "", .engine = .yahoo_jp, .position = 1, .from_second_query = true },
     };
     var out = try rankResults(t.allocator, &raw, .{ .query = "try_files directive" }, .tech);
     defer out.deinit();
@@ -600,8 +606,8 @@ test "primary sources come before articles about them" {
         .{ "札幌市 ごみ", "city.sapporo.jp" },
         .{ "com port", "example.com" },
     }) |case| try t.expect(!isNamedIn(case[0], case[1]));
-    try t.expect(siteMultiplier("札幌市 ごみ", "city.sapporo.jp") > 1.0);
-    try t.expect(siteMultiplier("札幌市 ごみ", "example.com") == 1.0);
+    try t.expect(siteMultiplier("札幌市 ごみ", .of("札幌市 ごみ"), "city.sapporo.jp") > 1.0);
+    try t.expect(siteMultiplier("札幌市 ごみ", .of("札幌市 ごみ"), "example.com") == 1.0);
 
     const raw = [_]types.RawResult{
         .{ .url = "https://blog.example/a", .title = "try_files", .content = "", .engine = .yahoo_jp, .position = 1 },
@@ -612,6 +618,19 @@ test "primary sources come before articles about them" {
     defer out.deinit();
     try t.expectEqualStrings("nginx.org", out.items[0].domain);
     try t.expectEqualStrings("unrelated.example", out.items[2].domain);
+}
+
+test "for a long query, brave leads and results about something else sink" {
+    const t = std.testing;
+    const query = "formal verification web page layout SMT solver accessibility constraints Cassius";
+    const raw = [_]types.RawResult{
+        .{ .url = "https://onlinejudge.example.ac.jp/", .title = "Online Judge", .content = "", .engine = .yahoo_jp, .position = 1 },
+        .{ .url = "https://layout.example/", .title = "Verifying the layout of web pages", .content = "accessibility constraints for an SMT solver", .engine = .yahoo_jp, .position = 2 },
+        .{ .url = "https://cassius.example/", .title = "Cassius", .content = "", .engine = .brave, .position = 1 },
+    };
+    var out = try rankResults(t.allocator, &raw, .{ .query = query }, .en_general);
+    defer out.deinit();
+    for ([_][]const u8{ "cassius.example", "layout.example", "onlinejudge.example.ac.jp" }, out.items) |domain, item| try t.expectEqualStrings(domain, item.domain);
 }
 
 test "snippets of several engines are joined once" {

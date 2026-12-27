@@ -161,6 +161,9 @@ const Batch = struct {
     }
 };
 
+/// How long a search may be held up by the spacing of an engine that it can do without.
+const max_spacing_ms = 600;
+
 const WorkerSlot = struct {
     allocator: std.mem.Allocator,
     batch: *Batch,
@@ -169,7 +172,7 @@ const WorkerSlot = struct {
     engine: types.EngineId,
     req: types.SearchRequest,
     is_japanese: bool,
-    is_docs_query: bool,
+    is_second_query: bool,
     arena_owner: ?std.heap.ArenaAllocator = null,
     outcome: types.EngineOutcome = .{ .err = .{ .engine = .wikipedia, .kind = .network, .detail = "not run" } },
 
@@ -177,8 +180,8 @@ const WorkerSlot = struct {
     fn maxWaitMs(self: *const WorkerSlot) u64 {
         if (self.req.engines.len > 0) return 60_000; // Asked for by name, so wait for it.
         // The general web engine that every search asks first. Agents often search four at a time.
-        if (self.engine == .yahoo_jp and !self.is_docs_query) return 3_000;
-        return 600;
+        if (self.engine == .yahoo_jp and !self.is_second_query) return 3_000;
+        return max_spacing_ms;
     }
 
     /// False when the search ended first.
@@ -194,7 +197,7 @@ const WorkerSlot = struct {
 
     fn run(self: *WorkerSlot) void {
         self.ask();
-        if (!self.is_docs_query) self.batch.answered(self.engine, self.outcome);
+        if (!self.is_second_query) self.batch.answered(self.engine, self.outcome);
     }
 
     fn ask(self: *WorkerSlot) void {
@@ -225,10 +228,17 @@ const WorkerSlot = struct {
 
                 switch (db.reserve(self.engine, t0.sec, t0.ms, self.maxWaitMs())) {
                     .proceed => {},
-                    .wait_ms => |w| if (!self.waitForTurn(w)) {
-                        self.outcome = .{ .err = .{ .engine = self.engine, .kind = .timeout, .detail = engines.stopped_detail } };
-                        self.arena_owner = arena;
-                        return;
+                    .wait_ms => |w| {
+                        const stopped = !self.waitForTurn(w);
+                        // Another search may have been refused in the meantime.
+                        if (stopped or db.isResting(self.engine, nowWall(self.io).sec)) {
+                            self.outcome = .{ .err = if (stopped)
+                                .{ .engine = self.engine, .kind = .timeout, .detail = engines.stopped_detail }
+                            else
+                                .{ .engine = self.engine, .kind = .cooldown, .detail = "refused another search during the wait" } };
+                            self.arena_owner = arena;
+                            return;
+                        }
                     },
                     .skip_spacing => |w| {
                         const detail = std.fmt.allocPrint(alloc, "polite spacing skip ({d}ms wait)", .{w}) catch "polite spacing skip";
@@ -361,10 +371,12 @@ pub fn executeSearchWithGuard(
         try fallback_tasks.append(arena, .{ .engine = engine, .req = if (engine.takesSiteOperator()) site_req else req, .is_japanese = rp.is_japanese });
     }
 
-    if (try router.docsQuery(arena, req, rp.category)) |query| if (guard_ptr == null or !guard_ptr.?.isBusy(.yahoo_jp, now.ms)) {
-        var docs_req = req;
-        docs_req.query = query;
-        try tasks.append(arena, .{ .engine = .yahoo_jp, .req = docs_req, .is_japanese = rp.is_japanese, .is_docs_query = true });
+    const brave_is_asked = containsEngine(rp.primary(), .brave) and
+        (guard_ptr == null or guard_ptr.?.hasTurnWithin(.brave, now.sec, now.ms, max_spacing_ms));
+    if (try router.secondQuery(arena, req, rp.category, brave_is_asked)) |query| if (guard_ptr == null or !guard_ptr.?.isBusy(.yahoo_jp, now.ms)) {
+        var second_req = req;
+        second_req.query = query;
+        try tasks.append(arena, .{ .engine = .yahoo_jp, .req = second_req, .is_japanese = rp.is_japanese, .is_second_query = true });
     };
 
     // No point in waiting for the first engines when they are known to be resting.
@@ -485,7 +497,7 @@ const BatchTask = struct {
     engine: types.EngineId,
     req: types.SearchRequest,
     is_japanese: bool,
-    is_docs_query: bool = false,
+    is_second_query: bool = false,
 };
 
 fn containsEngine(list: []const types.EngineId, target: types.EngineId) bool {
@@ -527,7 +539,7 @@ fn runTaskBatch(
             .engine = tasks[i].engine,
             .req = tasks[i].req,
             .is_japanese = tasks[i].is_japanese,
-            .is_docs_query = tasks[i].is_docs_query,
+            .is_second_query = tasks[i].is_second_query,
         };
     }
     defer {
@@ -562,14 +574,14 @@ fn runTaskBatch(
                         .content = try arena.dupe(u8, r.content),
                         .engine = r.engine,
                         .position = r.position,
-                        .from_docs_query = task.is_docs_query,
+                        .from_second_query = task.is_second_query,
                         .published_date = if (r.published_date) |p| try arena.dupe(u8, p) else null,
                         .host = try arena.dupe(u8, r.host),
                     });
                 }
             },
             .err => |f| {
-                if (!task.is_docs_query) {
+                if (!task.is_second_query) {
                     try fail_list.append(arena, .{
                         .engine = f.engine,
                         .kind = f.kind,

@@ -63,14 +63,31 @@ Web 全体を探す最初の検索先がすべて休止中だと分かってい�
 | 日本語の技術 | Yahoo! JAPAN、Brave、Zenn、MDN、カタログ | Startpage、DuckDuckGo、Qiita、Stack Exchange、Mwmbl、GitHub |
 | 英語の技術 | Yahoo! JAPAN、Brave、MDN、カタログ | Startpage、DuckDuckGo、Stack Exchange、Mwmbl、GitHub |
 | 日本語の論文 | Yahoo! JAPAN、arXiv、OpenAlex、Europe PMC | Startpage、Brave、DuckDuckGo、Wikipedia |
-| 英語の論文 | Yahoo! JAPAN、arXiv、OpenAlex、Europe PMC、DBLP | Startpage、Brave、DuckDuckGo、Wikipedia |
+| 英語の論文 | Yahoo! JAPAN、Brave、arXiv、OpenAlex、Europe PMC、DBLP | Startpage、DuckDuckGo、Wikipedia |
 | サイト限定 | Yahoo! JAPAN、Brave | Startpage、DuckDuckGo、Google News、Mwmbl |
 
 Startpage は結果の質が高い一方で、計算課題を解くぶん答えが遅くなります。最初に聞いても待ち切れずに打ち切ることが多いので、控えの先頭に置いています。
 
-技術の質問では、同じ質問に「公式ドキュメント」(英語なら `documentation`)を足したものを、もう 1 本 Yahoo! JAPAN に出します。検索先は解説記事を先に返しやすく、公式の文書が埋もれるためです。期間の指定があるときと、質問に「公式」や `docs` があるときは出しません。Yahoo! JAPAN への問い合わせが直近の 5 分で 40 回に達したときも、断られるのを避けるために止めます。`--no-docs-query` を付けると、いつも出しません。
-
 キーワードは単語の単位で比べます。`rust` は「Rustの所有権」に一致しますが、`trust` には一致しません。
+
+### 2 本目の検索
+
+Yahoo! JAPAN には、次のどちらかのときに言葉を変えてもう 1 本聞きます。
+
+- **技術の質問。** 同じ質問に「公式ドキュメント」(英語なら `documentation`)を足します。検索先は解説記事を先に返しやすく、公式の文書が埋もれるためです。期間の指定があるときと、質問に「公式」や `docs` があるときは出しません。
+- **長い英語の質問で、Brave に聞けないとき。** 質問を 7 語に縮めます。理由は次の節にあります。
+
+Yahoo! JAPAN への問い合わせが直近の 5 分で 40 回に達したら、断られるのを避けるために 2 本目を止めます。`--no-second-query` を付けると、いつも出しません。
+
+### 長い英語の質問
+
+エージェントは、調べたいことを 8 語も 10 語も並べて検索します。その全部を含むページはまずないので、語の一致で探す検索先は、一部の語だけが合う別の話題のページを返します。`words.zig` が `the` や `how` のような語を除いて数え、英数字の語だけで 8 語以上なら長い質問として扱います。
+
+- Brave は長い質問でも主題を外しにくいので、Brave の順位を 2 倍に数えます。
+- ほかの検索先の順位には、質問の語のうち何割が結果に出てくるかを掛けます。0 割なら 0.5 倍、全部なら 1.5 倍です。
+- Brave が休んでいるか、間隔が空いていなければ、Yahoo! JAPAN に短い質問も出します。名前らしい語(大文字や数字を含む語)を 5 つまで選び、残りを先頭の語で埋めて 7 語にします。
+- arXiv には「どれかの語を含む論文」を聞きます。短い質問では、すべての語を含む論文を聞きます。
+- 質問に出てくる名前のサイトや、大学と官公庁のサイトを上げる係数は使いません。語が多いと、偶然の一致が増えるためです。
 
 ### 遅い検索先の打ち切り
 
@@ -119,11 +136,12 @@ pub const EngineErrorKind = enum {
    - 各結果のスコアを次式で計算する。$k = 6$ とする。
      $$\text{score}(d) = \sum_{e \in E(d)} \frac{w_e}{k + \text{rank}_e(d)}$$
    - $w_e$ は検索先の重み。Web 全体を探す検索先は 1.0、論文は 0.5、ニュースと、1 つのサイトや小さな索引だけを探す検索先は 0.25 とする。
-   - 複数の検索先が返した URL は点が足され、抜粋もつながる。公式文書を探す 2 本目の結果も、別の一覧として足す。
+   - 複数の検索先が返した URL は点が足され、抜粋もつながる。2 本目の検索の結果も、別の一覧として足す。
 3. **サイトの性質による係数**
    - 質問に名前が出ているサイト(`postgresql` を含む質問での `postgresql.org` など)は 2.0 倍。
    - 公的機関、自治体、公式の参照文書は 1.5 倍。
    - 質問に日本語がないとき、日本語のページは 0.5 倍。
+   - 長い英語の質問では、参照文書の 1.5 倍だけを残し、代わりに検索先ごとの順位を増減する(「長い英語の質問」の節)。
    - 質問掲示板は 0.5 倍、内容の薄いサイトは 0.3 倍。
 4. **ドメインの上限**
    - 同じドメインは 2 件まで。`--include-domains` を指定したときは外す。
@@ -153,6 +171,7 @@ src/
   main.zig, cli.zig   入口と引数
   server.zig          HTTP サーバー(RustXNG の /search と互換)
   mcp.zig             MCP サーバー(検索だけ)
+  words.zig           質問の語を数え、長い質問を縮める(純粋関数)
   router.zig          分類と検索先の選択(純粋関数)
   dates.zig, text.zig 日付と文字列の共通処理(純粋関数)
   runner.zig          並列実行、打ち切り、控えへの切り替え

@@ -64,7 +64,7 @@ The exit code is 0 when there are results, 1 when there are none and 2 for wrong
 
 ## How a search works
 
-1. **Choose.** The language and the words of the query decide which engines are asked. Every search starts with Yahoo! JAPAN, which has a broad index for English too. Brave, Wikipedia, MDN, Zenn, arXiv, OpenAlex and others join when they suit the question.
+1. **Choose.** The language and the words of the query decide which engines are asked. Every search starts with Yahoo! JAPAN, which has a broad index for English too. Brave, Wikipedia, MDN, Zenn, arXiv, OpenAlex and others join when they suit the question. A long English query is also asked in fewer words when Brave cannot be asked.
 2. **Ask at the same time.** Engines that are still silent 250 ms after a good answer are stopped, but not before 900 ms have passed. If too few results came back, or no engine that searches the whole web answered, Startpage, DuckDuckGo and others are asked next.
 3. **Merge.** The rankings are fused with weighted reciprocal rank fusion. A page that several engines found rises. At most two pages of one site are kept.
 
@@ -82,7 +82,7 @@ ZigXNG knows 23 engines. Google, Bing, Mojeek, Marginalia and Hacker News are as
 | `--include-domains`, `--exclude-domains` | Comma-separated sites to keep or drop |
 | `--engines LIST` | Ask these engines and wait for all of them |
 | `--lang CODE` | Language of the query, when it is not clear from the text |
-| `--no-docs-query` | Do not ask a second time for the official documentation |
+| `--no-second-query` | Ask Yahoo! JAPAN only once. Without it, a technical question is also asked with `documentation` added, and a long one in fewer words |
 | `--no-cache` | Do not read the 10-minute cache |
 | `--timeout-ms N`, `--proxy URL`, `--state-dir PATH` | Limit per engine, proxy, and where the state is kept |
 | `--explain` | Add the category and the engines that answered |

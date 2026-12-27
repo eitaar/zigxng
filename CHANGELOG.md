@@ -9,6 +9,7 @@ The first version of ZigXNG. The measured results are in `docs/BENCHMARK.md`.
 ### Search
 - `zigxng search` sends a query to the engines that suit it and merges their results into one ranking. It knows 23 engines, for the web, news, technical sites, papers, laws and Wikipedia.
 - A technical question is asked a second time for the official documentation.
+- A long English query, as AI agents write them, is judged by how many of its words a result has. Brave counts double, and when it cannot be asked, Yahoo! JAPAN is also asked in seven words.
 - `--freshness`, `--include-domains` and `--exclude-domains` limit the results. An engine that cannot honour the time range is not asked.
 - An engine that does not answer is listed with a typed reason, such as `blocked`, `rate_limited` or `timeout`.
 - A search does not wait for slow engines once it has enough results.

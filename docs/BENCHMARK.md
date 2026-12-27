@@ -62,3 +62,4 @@ python3 bench/run.py zig-out/bin/zigxng --rustxng /path/to/rustxng --set A
 - 当日はほかの試験でも同じ回線から検索していたので、どちらにも休止中の検索先がありました。RustXNG では Yahoo! JAPAN が 44 問で、ZigXNG では Brave が 11 問、Yahoo! JAPAN が 6 問で休んでいました。
 - 60 問の差なので、種類ごとの 1 問か 2 問の違いは偶然でも起こります。
 - B 組はもう調整用の質問と同じ扱いです。次に比べるときは、新しい質問を作ります。
+- 質問は短いものばかりです。エージェントが出すような長い英語の質問は、この試験に入っていません。その扱いは測定の後に変えました。確かめた結果は [DECISIONS.md](DECISIONS.md) の D-019 にあります。

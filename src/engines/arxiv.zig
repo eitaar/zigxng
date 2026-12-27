@@ -1,7 +1,7 @@
 //! arXiv Atom 1.0 API adapter (`https://export.arxiv.org/api/query`).
 //! Free, unauthenticated academic preprint search.
 //! - Honors arXiv's official 1 request / 3 seconds policy (enforced in `guard.zig`).
-//! - Asks for papers with every word in the title, or every word in the abstract. A plain `all:` query is an
+//! - Asks a short query for papers with every word in the title, or every word in the abstract. A plain `all:` query is an
 //!   OR of the words, so "attention is all you need" used to miss the paper of that name.
 //! - Normalizes embedded newlines/whitespace in `<title>` and `<summary>`.
 
@@ -9,6 +9,7 @@ const std = @import("std");
 const types = @import("../types.zig");
 const http = @import("../http_client.zig");
 const common = @import("engines.zig");
+const Words = @import("../words.zig").Words;
 
 pub fn search(arena: std.mem.Allocator, req: types.SearchRequest) !types.EngineOutcome {
     const encoded = try common.urlEncode(arena, try searchExpression(arena, req.query));
@@ -90,23 +91,26 @@ pub fn parseAtom(arena: std.mem.Allocator, xml: []const u8) ![]types.RawResult {
     return out.toOwnedSlice(arena);
 }
 
+/// No abstract has all words of a long query, so there it is enough to have some: arXiv puts the papers with the most
+/// of them first.
 fn searchExpression(arena: std.mem.Allocator, query: []const u8) ![]const u8 {
     // Words that describe the search, not the paper, and words that arXiv does not index.
-    const ignored = [_][]const u8{ "paper", "papers", "arxiv", "pdf", "論文", "a", "an", "the", "of", "for", "in", "on", "to", "is", "are", "and", "or", "not", "with", "all", "you" };
+    const ignored = [_][]const u8{ "paper", "papers", "arxiv", "pdf", "all", "you" };
+    const query_words: Words = .of(query);
     var in_title: std.ArrayList(u8) = .empty;
     var in_abstract: std.ArrayList(u8) = .empty;
     var words: usize = 0;
-    var it = std.mem.tokenizeAny(u8, query, " \t\r\n,.;:/()[]\"'?!");
-    next: while (it.next()) |word| {
-        if (words == 8) break;
+    next: for (query_words.slice()) |word| {
+        if (words == 10) break;
         for (ignored) |w| if (std.ascii.eqlIgnoreCase(w, word)) continue :next;
         for (word) |ch| if (ch >= 0x80) continue :next; // arXiv is in English.
-        const joint = if (words > 0) " AND " else "";
-        try in_title.appendSlice(arena, try std.fmt.allocPrint(arena, "{s}ti:{s}", .{ joint, word }));
-        try in_abstract.appendSlice(arena, try std.fmt.allocPrint(arena, "{s}abs:{s}", .{ joint, word }));
+        const joint = if (words == 0) "" else if (query_words.isLong()) " OR " else " AND ";
+        try in_title.print(arena, "{s}ti:{s}", .{ joint, word });
+        try in_abstract.print(arena, "{s}abs:{s}", .{ joint, word });
         words += 1;
     }
     if (words == 0) return std.fmt.allocPrint(arena, "all:{s}", .{query});
+    if (query_words.isLong()) return in_abstract.items;
     return std.fmt.allocPrint(arena, "({s}) OR ({s})", .{ in_title.items, in_abstract.items });
 }
 
@@ -117,6 +121,10 @@ test "arXiv is asked for all words of the query" {
     try eq("(ti:attention AND ti:need) OR (abs:attention AND abs:need)", try searchExpression(arena.allocator(), "attention is all you need paper"));
     try eq("(ti:diffusion) OR (abs:diffusion)", try searchExpression(arena.allocator(), "拡散モデル 論文 diffusion"));
     try eq("all:拡散", try searchExpression(arena.allocator(), "拡散"));
+    try eq(
+        "abs:human OR abs:agreement OR abs:VLM OR abs:judge OR abs:page OR abs:design OR abs:viewport",
+        try searchExpression(arena.allocator(), "human agreement of a VLM judge on page design and viewport paper"),
+    );
 }
 
 test "parses arXiv Atom entry and normalizes whitespace" {

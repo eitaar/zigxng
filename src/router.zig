@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const types = @import("types.zig");
+const Words = @import("words.zig").Words;
 
 pub const RoutePlan = struct {
     category: types.QueryCategory,
@@ -107,7 +108,8 @@ pub fn looksTechnical(query: []const u8) bool {
 const academic_words = std.StaticStringMap(void).initComptime(.{
     .{"paper"},   .{"papers"},     .{"arxiv"},      .{"doi"},     .{"preprint"},      .{"survey"},            .{"literature"},
     .{"theorem"}, .{"proof"},      .{"citation"},   .{"journal"}, .{"meta-analysis"}, .{"biomedical"},        .{"crispr"},
-    .{"genome"},  .{"microbiome"}, .{"perovskite"}, .{"tokamak"}, .{"alphafold"},     .{"superconductivity"},
+    .{"genome"},  .{"microbiome"}, .{"perovskite"}, .{"tokamak"}, .{"alphafold"},     .{"superconductivity"}, .{"ablation"},
+    .{"neurips"}, .{"iclr"},       .{"icml"},       .{"emnlp"},   .{"cvpr"},          .{"empirical"},         .{"dissertation"},
 });
 
 /// The words of the query, split where a script ends too: "Rustの所有権" has the word "rust".
@@ -196,8 +198,8 @@ pub fn plan(req: types.SearchRequest) RoutePlan {
             rp.setPrimary(if (is_ja)
                 &.{ .yahoo_jp, .arxiv, .openalex, .europepmc }
             else
-                &.{ .yahoo_jp, .arxiv, .openalex, .europepmc, .dblp });
-            rp.setFallback(&.{ .startpage, .brave, .ddg, .wikipedia });
+                &.{ .yahoo_jp, .brave, .arxiv, .openalex, .europepmc, .dblp });
+            rp.setFallback(if (is_ja) &.{ .startpage, .brave, .ddg, .wikipedia } else &.{ .startpage, .ddg, .wikipedia });
         },
         .domain_scoped => {
             rp.setPrimary(&.{ .yahoo_jp, .brave });
@@ -208,10 +210,15 @@ pub fn plan(req: types.SearchRequest) RoutePlan {
     return rp;
 }
 
-/// Search engines answer technical questions with articles first. A second query for the documentation brings up the
-/// primary source. Returns null when that would not help.
-pub fn docsQuery(arena: std.mem.Allocator, req: types.SearchRequest, category: types.QueryCategory) !?[]const u8 {
-    if (category != .tech or !req.docs_query or req.engines.len > 0 or req.time_range != .any) return null;
+/// A second question for yahoo_jp, or null when it would not help.
+/// - It matches words, so a long query makes it lose the subject. The names in the query and its first words bring the
+///   subject back. brave understands a long query, and then the second question adds nothing.
+/// - It answers technical questions with articles first. Asking for the documentation brings up the primary source.
+pub fn secondQuery(arena: std.mem.Allocator, req: types.SearchRequest, category: types.QueryCategory, brave_is_asked: bool) !?[]const u8 {
+    if (!req.second_query or req.engines.len > 0 or category == .domain_scoped) return null;
+    const words: Words = .of(req.query);
+    if (words.isLong()) return if (brave_is_asked) null else try words.key(arena);
+    if (category != .tech or req.time_range != .any) return null;
     for ([_][]const u8{ "ドキュメント", "公式" }) |word| {
         if (std.mem.indexOf(u8, req.query, word) != null) return null;
     }
@@ -226,16 +233,26 @@ test "a technical question is asked again for the documentation" {
     defer arena.deinit();
     const a = arena.allocator();
     const eq = std.testing.expectEqualStrings;
-    try eq("nginx try_files documentation", (try docsQuery(a, .{ .query = "nginx try_files" }, .tech)).?);
-    try eq("Rust 所有権 公式ドキュメント", (try docsQuery(a, .{ .query = "Rust 所有権" }, .tech)).?);
+    try eq("nginx try_files documentation", (try secondQuery(a, .{ .query = "nginx try_files" }, .tech, true)).?);
+    try eq("Rust 所有権 公式ドキュメント", (try secondQuery(a, .{ .query = "Rust 所有権" }, .tech, true)).?);
     for ([_]types.SearchRequest{
         .{ .query = "nginx docs" },
         .{ .query = "nginx 公式" },
-        .{ .query = "nginx try_files", .docs_query = false },
+        .{ .query = "nginx try_files", .second_query = false },
         .{ .query = "nginx try_files", .time_range = .day },
         .{ .query = "nginx try_files", .engines = &.{.brave} },
-    }) |req| try std.testing.expectEqual(null, try docsQuery(a, req, .tech));
-    try std.testing.expectEqual(null, try docsQuery(a, .{ .query = "best coffee" }, .en_general));
+    }) |req| try std.testing.expectEqual(null, try secondQuery(a, req, .tech, true));
+    try std.testing.expectEqual(null, try secondQuery(a, .{ .query = "best coffee" }, .en_general, false));
+}
+
+test "a long query is asked again in a few words, unless brave answers it" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const long: types.SearchRequest = .{ .query = "LLM agent retry backoff jitter thundering herd distributed queue measured latency" };
+    try std.testing.expectEqualStrings("LLM agent retry backoff jitter thundering herd", (try secondQuery(a, long, .tech, false)).?);
+    try std.testing.expectEqual(null, try secondQuery(a, long, .tech, true));
+    try std.testing.expectEqual(null, try secondQuery(a, long, .domain_scoped, false));
 }
 
 /// How much the order of an engine counts when the results are merged. Engines that rank the whole web lead.

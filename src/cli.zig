@@ -27,7 +27,7 @@ pub const usage =
     \\  --timeout-ms N                  Per-engine HTTP timeout in ms (default: 12000)
     \\  --proxy URL                     HTTP/SOCKS proxy URL
     \\  --no-cache                      Bypass short-lived query result cache (circuit breaker stays active)
-    \\  --no-docs-query                 Do not ask a second time for the official documentation
+    \\  --no-second-query               Do not ask a second time for the documentation or the key words
     \\  --state-dir PATH                Override SQLite state/cache directory (or ZIGXNG_STATE_DIR)
     \\  --explain                       Include category/routing metadata in output
     \\
@@ -224,8 +224,8 @@ pub fn parse(
             req.explain = true;
         } else if (std.mem.eql(u8, a, "--no-cache")) {
             req.no_cache = true;
-        } else if (std.mem.eql(u8, a, "--no-docs-query")) {
-            req.docs_query = false;
+        } else if (std.mem.eql(u8, a, "--no-second-query")) {
+            req.second_query = false;
         } else if (std.mem.eql(u8, a, "--format")) {
             i += 1;
             if (i >= args.len) return error.MissingValue;

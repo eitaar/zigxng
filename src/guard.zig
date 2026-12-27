@@ -189,6 +189,15 @@ pub const GuardDb = struct {
         return decision;
     }
 
+    /// Whether a request to the engine could be sent this soon. Books nothing.
+    pub fn hasTurnWithin(self: *GuardDb, engine: types.EngineId, now_sec: i64, now_ms: i64, max_wait_ms: u64) bool {
+        return switch (self.checkBeforeRequest(engine, now_sec, now_ms)) {
+            .proceed => true,
+            .wait_ms => |w| w <= max_wait_ms,
+            .skip_cooldown, .skip_spacing => false,
+        };
+    }
+
     /// Whether the engine has had so many requests lately that the optional ones should stay away from it.
     pub fn isBusy(self: *GuardDb, engine: types.EngineId, now_ms: i64) bool {
         const sql = "SELECT COUNT(*) FROM engine_hits WHERE engine = ?1 AND ts_ms > ?2;";

@@ -275,8 +275,8 @@ pub const SearchRequest = struct {
     format: OutputFormat = .json,
     explain: bool = false,
     no_cache: bool = false,
-    /// Ask a second time for the official documentation when the question is technical.
-    docs_query: bool = true,
+    /// Ask yahoo_jp a second time when that helps: see `router.secondQuery`.
+    second_query: bool = true,
     timeout_ms: u31 = 6_000,
     /// Set by `runner.zig`. Engines pass it on to the HTTP client.
     deadline: ?*const Deadline = null,
@@ -300,8 +300,8 @@ pub const RawResult = struct {
     published_date: ?[]const u8 = null,
     /// The host of the page, when `url` is a redirect of the engine that hides it. Empty otherwise.
     host: []const u8 = "",
-    /// Found by the second query, which asks for the official documentation. It is ranked as a list of its own.
-    from_docs_query: bool = false,
+    /// Found by the second question, see `router.secondQuery`. It is ranked as a list of its own.
+    from_second_query: bool = false,
 };
 
 pub const EngineFailure = struct {
