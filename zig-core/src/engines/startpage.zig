@@ -46,6 +46,7 @@ pub fn search(arena: std.mem.Allocator, req: types.SearchRequest, is_japanese: b
     const pre_headers = [_][]const u8{lang_hdr};
     var home_resp = http.get(arena, "https://www.startpage.com/", .{
         .timeout_ms = req.timeout_ms,
+        .deadline = req.deadline,
         .proxy = req.proxy,
         .cookie_header = if (cookie_hdr.len > 0) cookie_hdr else null,
         .impersonate = true,
@@ -64,6 +65,7 @@ pub fn search(arena: std.mem.Allocator, req: types.SearchRequest, is_japanese: b
             cookie_hdr = try guard.mergeSetCookies(arena, cookie_hdr, pass_cookies);
             home_resp = http.get(arena, "https://www.startpage.com/", .{
                 .timeout_ms = req.timeout_ms,
+                .deadline = req.deadline,
                 .proxy = req.proxy,
                 .cookie_header = if (cookie_hdr.len > 0) cookie_hdr else null,
                 .impersonate = true,
@@ -138,6 +140,7 @@ fn executePostSearch(
     };
     const resp = http.get(arena, "https://www.startpage.com/sp/search", .{
         .timeout_ms = req.timeout_ms,
+        .deadline = req.deadline,
         .proxy = req.proxy,
         .cookie_header = if (cookie_hdr.len > 0) cookie_hdr else null,
         .impersonate = true,
@@ -228,6 +231,7 @@ fn solveAnubisAndPass(
     };
     const resp = http.get(arena, pass_url, .{
         .timeout_ms = req.timeout_ms,
+        .deadline = req.deadline,
         .proxy = req.proxy,
         .cookie_header = if (cookie_hdr.len > 0) cookie_hdr else null,
         .impersonate = true,
@@ -354,15 +358,11 @@ pub fn parseSerpHtml(arena: std.mem.Allocator, html: []const u8) ![]types.RawRes
                 const url = jsonStr(it_v.object, "clickUrl") orelse jsonStr(it_v.object, "url") orelse continue;
                 const title_raw = jsonStr(it_v.object, "title") orelse continue;
 
-                const title_stripped = try common.stripHtmlTags(arena, title_raw);
-                const title_dec = try common.decodeHtmlEntities(arena, title_stripped);
-                const title = try common.collapseWhitespace(arena, title_dec);
+                const title = try common.collapseWhitespace(arena, try common.stripHtmlTags(arena, title_raw));
                 if (title.len == 0) continue;
 
                 const desc = if (jsonStr(it_v.object, "description")) |d| blk: {
-                    const d_stripped = try common.stripHtmlTags(arena, d);
-                    const d_dec = try common.decodeHtmlEntities(arena, d_stripped);
-                    break :blk try common.collapseWhitespace(arena, d_dec);
+                    break :blk try common.collapseWhitespace(arena, try common.stripHtmlTags(arena, d));
                 } else "";
 
                 try out.append(arena, .{

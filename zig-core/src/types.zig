@@ -233,6 +233,27 @@ pub const EngineErrorKind = enum {
     }
 };
 
+/// When a search stops waiting for the engines that have not answered yet. Shared by all engines of one search.
+pub const Deadline = struct {
+    at_ms: std.atomic.Value(i64) = .init(std.math.maxInt(i64)),
+
+    /// Milliseconds on the monotonic clock.
+    pub fn nowMs() i64 {
+        var ts: std.c.timespec = undefined;
+        _ = std.c.clock_gettime(.MONOTONIC, &ts);
+        return @as(i64, ts.sec) * 1000 + @divTrunc(@as(i64, ts.nsec), std.time.ns_per_ms);
+    }
+
+    /// Only ever moves the deadline earlier.
+    pub fn bringForward(self: *Deadline, at_ms: i64) void {
+        _ = self.at_ms.fetchMin(at_ms, .monotonic);
+    }
+
+    pub fn leftMs(self: *const Deadline) i64 {
+        return self.at_ms.load(.monotonic) -| nowMs();
+    }
+};
+
 pub const SearchRequest = struct {
     query: []const u8,
     max_results: usize = 10,
@@ -250,6 +271,8 @@ pub const SearchRequest = struct {
     /// Enable automatic classical sub-query fan-out on fast keyless engines (comparison/JP-EN/long queries).
     fanout: bool = true,
     timeout_ms: u31 = 6_000,
+    /// Set by `runner.zig`. Engines pass it on to the HTTP client.
+    deadline: ?*const Deadline = null,
     proxy: ?[]const u8 = null,
     github_token: ?[]const u8 = null,
     marginalia_api_key: ?[]const u8 = null,
@@ -268,6 +291,8 @@ pub const RawResult = struct {
     /// 1-based position within the upstream engine.
     position: usize,
     published_date: ?[]const u8 = null,
+    /// The host of the page, when `url` is a redirect of the engine that hides it. Empty otherwise.
+    host: []const u8 = "",
 };
 
 pub const EngineFailure = struct {

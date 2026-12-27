@@ -1,6 +1,7 @@
 //! Brave Search HTML adapter parsed via lexbor (`[data-type="web"]`).
-//! Handles both direct `https://` links and Brave's `/go/v1/...` redirect links by
-//! recovering clean URLs from `<cite class="snippet-url">` when non-truncated.
+//! Many links are `/go/v1/...`, pages of Brave that name the destination. The breadcrumb shown next to the
+//! link cannot replace them: its parts are often headings of the page, not its path. So such a result
+//! keeps the link and its host, and `destination` reads the page for the results that are worth it.
 
 const std = @import("std");
 const types = @import("../types.zig");
@@ -28,6 +29,7 @@ pub fn search(arena: std.mem.Allocator, req: types.SearchRequest, is_japanese: b
     const headers = [_][]const u8{lang_hdr};
     const resp = http.get(arena, url, .{
         .timeout_ms = req.timeout_ms,
+        .deadline = req.deadline,
         .proxy = req.proxy,
         .cookie_header = req.cookie_header,
         .impersonate = true,
@@ -69,38 +71,41 @@ pub fn search(arena: std.mem.Allocator, req: types.SearchRequest, is_japanese: b
     } };
 }
 
-/// Reconstructs a clean URL from Brave's `<cite class="snippet-url">` text, e.g.
-/// `"https://en.wikipedia.org › wiki › Zig"` -> `"https://en.wikipedia.org/wiki/Zig"`.
-/// Returns null if the cite is truncated (`...` or `…`) or not an HTTP(S) URL.
-fn urlFromCite(arena: std.mem.Allocator, cite_text: []const u8) !?[]u8 {
-    const trimmed = std.mem.trim(u8, cite_text, " \t\r\n");
-    if (!std.mem.startsWith(u8, trimmed, "http://") and !std.mem.startsWith(u8, trimmed, "https://")) {
-        return null;
-    }
-    if (std.mem.indexOf(u8, trimmed, "...") != null or std.mem.indexOf(u8, trimmed, "…") != null) {
-        return null;
-    }
+const relay_prefix = "https://search.brave.com/go/";
 
-    var out: std.ArrayList(u8) = .empty;
-    var i: usize = 0;
-    while (i < trimmed.len) {
-        // UTF-8 sequence for U+203A SINGLE RIGHT-POINTING ANGLE QUOTATION MARK: E2 80 BA
-        if (i + 3 <= trimmed.len and trimmed[i] == 0xE2 and trimmed[i + 1] == 0x80 and trimmed[i + 2] == 0xBA) {
-            if (out.items.len > 0 and out.items[out.items.len - 1] != '/') {
-                try out.append(arena, '/');
-            }
-            i += 3;
-            continue;
-        }
-        if (trimmed[i] == ' ') {
-            i += 1;
-            continue;
-        }
-        try out.append(arena, trimmed[i]);
-        i += 1;
-    }
-    if (out.items.len < 10) return null;
-    return try out.toOwnedSlice(arena);
+pub fn isRelay(url: []const u8) bool {
+    return std.mem.startsWith(u8, url, relay_prefix);
+}
+
+/// Reads where a `/go/v1/...` link leads. Null when Brave does not say.
+pub fn destination(arena: std.mem.Allocator, relay: []const u8, opts: http.FetchOpts) ?[]const u8 {
+    var local = opts;
+    local.follow_redirects = false;
+    const resp = http.get(arena, relay, local) catch return null;
+    if (isWebUrl(resp.redirect_url)) return resp.redirect_url;
+    return if (resp.status == 200) destinationFromPage(arena, resp.body) else null;
+}
+
+fn destinationFromPage(arena: std.mem.Allocator, html: []const u8) ?[]const u8 {
+    const doc = lexbor.Document.parse(html) catch return null;
+    defer doc.deinit();
+    const links = lexbor.findSelectors(arena, doc.root(), "a.destination[href]", 1) catch return null;
+    if (links.len == 0) return null;
+    const href = (links[0].element() orelse return null).attr("href") orelse return null;
+    return if (isWebUrl(href)) arena.dupe(u8, href) catch null else null;
+}
+
+fn isWebUrl(url: []const u8) bool {
+    return (std.mem.startsWith(u8, url, "http://") or std.mem.startsWith(u8, url, "https://")) and
+        std.mem.indexOf(u8, url, "search.brave.com") == null;
+}
+
+/// The host in front of a breadcrumb like `https://ziglang.org › documentation › master`.
+fn hostFromCite(cite: []const u8) ?[]const u8 {
+    const after_scheme = if (std.mem.indexOf(u8, cite, "://")) |i| cite[i + 3 ..] else cite;
+    const end = std.mem.indexOfAny(u8, after_scheme, " /") orelse after_scheme.len;
+    const host = std.mem.trimEnd(u8, after_scheme[0..end], "›");
+    return if (std.mem.indexOfScalar(u8, host, '.') != null) host else null;
 }
 
 pub fn parseHtml(arena: std.mem.Allocator, html: []const u8) ![]types.RawResult {
@@ -126,25 +131,16 @@ pub fn parseHtml(arena: std.mem.Allocator, html: []const u8) ![]types.RawResult 
         const raw_href = el.attr("href") orelse continue;
         if (raw_href.len == 0) continue;
 
-        var resolved_url: ?[]const u8 = null;
-        if ((std.mem.startsWith(u8, raw_href, "http://") or std.mem.startsWith(u8, raw_href, "https://")) and
-            std.mem.indexOf(u8, raw_href, "search.brave.com") == null)
-        {
-            resolved_url = try arena.dupe(u8, raw_href);
+        var url: []const u8 = undefined;
+        var host: []const u8 = "";
+        if (isWebUrl(raw_href)) {
+            url = try arena.dupe(u8, raw_href);
         } else if (std.mem.startsWith(u8, raw_href, "/go/")) {
-            // Try clean reconstruction from `<cite class="snippet-url">` first; otherwise keep full redirect URL.
             const cites = lexbor.findSelectors(arena, card, "cite.snippet-url, cite", 1) catch &.{};
-            if (cites.len > 0) {
-                const cite_txt = try common.nodeText(arena, cites[0]);
-                if (try urlFromCite(arena, cite_txt)) |clean| {
-                    resolved_url = clean;
-                }
-            }
-            if (resolved_url == null) {
-                resolved_url = try std.fmt.allocPrint(arena, "https://search.brave.com{s}", .{raw_href});
-            }
-        }
-        const final_url = resolved_url orelse continue;
+            if (cites.len == 0) continue;
+            host = hostFromCite(try common.nodeText(arena, cites[0])) orelse continue;
+            url = try std.fmt.allocPrint(arena, "https://search.brave.com{s}", .{raw_href});
+        } else continue;
 
         const title_nodes = lexbor.findSelectors(arena, card, ".search-snippet-title, .snippet-title, .title", 1) catch &.{};
         const title = if (title_nodes.len > 0)
@@ -160,7 +156,8 @@ pub fn parseHtml(arena: std.mem.Allocator, html: []const u8) ![]types.RawResult 
             "";
 
         try out.append(arena, .{
-            .url = final_url,
+            .url = url,
+            .host = host,
             .title = title,
             .content = snippet,
             .engine = .brave,
@@ -193,7 +190,21 @@ test "parses Brave direct and /go/v1/ snippet fixtures" {
     ;
     const res = try parseHtml(arena.allocator(), fixture);
     try std.testing.expectEqual(@as(usize, 2), res.len);
-    try std.testing.expectEqualStrings("https://ziglang.org/documentation/master", res[0].url);
+    try std.testing.expectEqualStrings("https://search.brave.com/go/v1/abc123", res[0].url);
+    try std.testing.expectEqualStrings("ziglang.org", res[0].host);
     try std.testing.expectEqualStrings("Zig Documentation", res[0].title);
     try std.testing.expectEqualStrings("https://github.com/ziglang/zig", res[1].url);
+    try std.testing.expectEqualStrings("", res[1].host);
+}
+
+test "the page behind a Brave link names the destination" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const page =
+        \\<html><body><main><h1>Check this link before continuing</h1>
+        \\<p>The link you followed is sending you to <strong class="host">www.postgresql.org</strong>:
+        \\<a class="destination svelte-1" href="https://www.postgresql.org/docs/current/sql-vacuum.html">x</a></p></main></body></html>
+    ;
+    try std.testing.expectEqualStrings("https://www.postgresql.org/docs/current/sql-vacuum.html", destinationFromPage(arena.allocator(), page).?);
+    try std.testing.expect(destinationFromPage(arena.allocator(), "<html><a href=\"/\">Return to Brave Search</a></html>") == null);
 }

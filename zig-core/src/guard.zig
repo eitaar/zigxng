@@ -366,6 +366,7 @@ pub const GuardDb = struct {
         content: []const u8,
         position: usize,
         published_date: ?[]const u8 = null,
+        host: []const u8 = "",
     };
 
     pub fn buildCacheKey(
@@ -417,6 +418,7 @@ pub const GuardDb = struct {
                 .engine = engine,
                 .position = item.position,
                 .published_date = item.published_date,
+                .host = item.host,
             };
         }
         return out;
@@ -453,6 +455,10 @@ pub const GuardDb = struct {
             if (it.published_date) |pd| {
                 js.objectField("published_date") catch return;
                 js.write(pd) catch return;
+            }
+            if (it.host.len > 0) {
+                js.objectField("host") catch return;
+                js.write(it.host) catch return;
             }
             js.endObject() catch return;
         }

@@ -5,6 +5,7 @@
 
 const std = @import("std");
 const c = @import("shared/c_curl.zig");
+const types = @import("types.zig");
 
 const OPT_USERAGENT: c.Option = 10018;
 const OPT_POSTFIELDS: c.Option = 10015;
@@ -16,11 +17,25 @@ const OPT_HTTP_VERSION: c.Option = 84;
 const OPT_TCP_NODELAY: c.Option = 121;
 const OPT_HEADERFUNCTION: c.Option = 20079;
 const HTTP_VERSION_1_1: c_long = 2;
+const INFO_REDIRECT_URL: c.Info = 0x100000 + 31;
 const HeaderList = extern struct { data: [*:0]const u8, next: ?*const HeaderList };
+
+// The multi interface runs one transfer and wakes up often enough to notice the deadline.
+const Multi = opaque {};
+const MultiMsg = extern struct { msg: c_int, handle: ?*c.CURL, data: extern union { whatever: ?*anyopaque, result: c.Code } };
+extern "c" fn curl_multi_init() ?*Multi;
+extern "c" fn curl_multi_cleanup(multi: *Multi) c_int;
+extern "c" fn curl_multi_add_handle(multi: *Multi, easy: *c.CURL) c_int;
+extern "c" fn curl_multi_remove_handle(multi: *Multi, easy: *c.CURL) c_int;
+extern "c" fn curl_multi_perform(multi: *Multi, running: *c_int) c_int;
+extern "c" fn curl_multi_poll(multi: *Multi, extra: ?*anyopaque, extra_n: c_uint, timeout_ms: c_int, ready: ?*c_int) c_int;
+extern "c" fn curl_multi_info_read(multi: *Multi, left: *c_int) ?*const MultiMsg;
 
 pub const HttpResponse = struct {
     status: u16,
     final_url: []u8,
+    /// `Location` of a redirect that was not followed. Empty otherwise.
+    redirect_url: []u8 = &.{},
     body: []u8,
     elapsed_ms: u64,
     retry_after_sec: i64 = 0,
@@ -28,6 +43,7 @@ pub const HttpResponse = struct {
 
     pub fn deinit(self: *HttpResponse, allocator: std.mem.Allocator) void {
         allocator.free(self.final_url);
+        allocator.free(self.redirect_url);
         allocator.free(self.body);
         for (self.set_cookies) |sc| {
             std.crypto.secureZero(u8, sc);
@@ -39,6 +55,8 @@ pub const HttpResponse = struct {
 
 pub const FetchOpts = struct {
     timeout_ms: u31 = 12_000,
+    /// The transfer is dropped when this passes, whatever `timeout_ms` says.
+    deadline: ?*const types.Deadline = null,
     proxy: ?[]const u8 = null,
     /// When set, overrides the impersonated User-Agent (e.g. for Wikimedia / GitHub APIs).
     user_agent: ?[]const u8 = null,
@@ -61,6 +79,8 @@ pub const Error = error{
     OutOfMemory,
     CurlInit,
     Timeout,
+    /// The deadline of the search passed first.
+    Stopped,
     Network,
     BodyTooLarge,
     UnsafeUrl,
@@ -202,6 +222,26 @@ fn dupeZ(allocator: std.mem.Allocator, s: []const u8) ![:0]u8 {
     return buf[0..s.len :0];
 }
 
+fn performUntil(handle: *c.CURL, deadline: *const types.Deadline) Error!c.Code {
+    const multi = curl_multi_init() orelse return error.CurlInit;
+    defer _ = curl_multi_cleanup(multi);
+    if (curl_multi_add_handle(multi, handle) != 0) return error.CurlInit;
+    defer _ = curl_multi_remove_handle(multi, handle);
+
+    var running: c_int = 1;
+    while (true) {
+        if (curl_multi_perform(multi, &running) != 0) return error.Network;
+        if (running == 0) break;
+        const left = deadline.leftMs();
+        if (left <= 0) return error.Stopped;
+        // Another engine can bring the deadline forward, so look again soon.
+        _ = curl_multi_poll(multi, null, 0, @intCast(@min(left, 25)), null);
+    }
+    var queued: c_int = 0;
+    const message = curl_multi_info_read(multi, &queued) orelse return error.Network;
+    return message.data.result;
+}
+
 pub fn get(allocator: std.mem.Allocator, url: []const u8, opts: FetchOpts) Error!HttpResponse {
     if (!isSafePublicUrl(url)) return error.UnsafeUrl;
     const handle = c.curl_easy_init() orelse return error.CurlInit;
@@ -295,7 +335,7 @@ pub fn get(allocator: std.mem.Allocator, url: []const u8, opts: FetchOpts) Error
     _ = c.curl_easy_setopt(handle, OPT_HEADERFUNCTION, &headerCallback);
     _ = c.curl_easy_setopt(handle, OPT_HEADERDATA, @as(*anyopaque, @ptrCast(&hctx)));
 
-    const code = c.curl_easy_perform(handle);
+    const code = if (opts.deadline) |deadline| try performUntil(handle, deadline) else c.curl_easy_perform(handle);
     if (wctx.oom) return error.OutOfMemory;
     if (wctx.overflow) return error.BodyTooLarge;
     if (code != c.E_OK) {
@@ -315,9 +355,15 @@ pub fn get(allocator: std.mem.Allocator, url: []const u8, opts: FetchOpts) Error
     const final_url = try allocator.dupe(u8, eff_slice);
     errdefer allocator.free(final_url);
 
+    var redirect_ptr: ?[*:0]const u8 = null;
+    _ = c.curl_easy_getinfo(handle, INFO_REDIRECT_URL, &redirect_ptr);
+    const redirect_url = try allocator.dupe(u8, if (redirect_ptr) |p| std.mem.span(p) else "");
+    errdefer allocator.free(redirect_url);
+
     return .{
         .status = @intCast(@max(resp_code, 0)),
         .final_url = final_url,
+        .redirect_url = redirect_url,
         .body = try wctx.buf.toOwnedSlice(allocator),
         .elapsed_ms = @intCast(@max(@divTrunc(total_us, 1000), 0)),
         .retry_after_sec = hctx.retry_after_sec,

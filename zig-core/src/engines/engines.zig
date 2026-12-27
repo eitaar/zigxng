@@ -62,14 +62,17 @@ pub fn runEngine(
     };
 }
 
+/// Reported for an engine that was still busy when the search had enough results.
+pub const stopped_detail = "stopped: the other engines had answered";
+
 pub fn mapHttpError(engine: types.EngineId, err: http.Error) types.EngineOutcome {
     return .{ .err = .{
         .engine = engine,
         .kind = switch (err) {
-            error.Timeout => .timeout,
+            error.Timeout, error.Stopped => .timeout,
             else => .network,
         },
-        .detail = @errorName(err),
+        .detail = if (err == error.Stopped) stopped_detail else @errorName(err),
     } };
 }
 
@@ -130,55 +133,23 @@ fn collectText(allocator: std.mem.Allocator, node: *lexbor.Node, out: *std.Array
     }
 }
 
-/// Strips inline HTML tags (e.g. `<span class="searchmatch">`) and decodes basic HTML entities.
+/// Removes inline HTML tags (e.g. `<span class="searchmatch">`) and decodes character references.
 pub fn stripHtmlTags(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
-    var out: std.ArrayList(u8) = .empty;
-    errdefer out.deinit(allocator);
-    var in_tag = false;
+    var text: std.ArrayList(u8) = .empty;
+    defer text.deinit(allocator);
     var i: usize = 0;
     while (i < input.len) {
-        const ch = input[i];
-        if (ch == '<') {
-            in_tag = true;
-            i += 1;
+        // A bare `<`, as in `a < b`, is text.
+        const opens_tag = input[i] == '<' and i + 1 < input.len and
+            (std.ascii.isAlphabetic(input[i + 1]) or input[i + 1] == '/' or input[i + 1] == '!');
+        if (opens_tag) {
+            i = (std.mem.indexOfScalarPos(u8, input, i, '>') orelse break) + 1;
             continue;
         }
-        if (ch == '>') {
-            in_tag = false;
-            i += 1;
-            continue;
-        }
-        if (in_tag) {
-            i += 1;
-            continue;
-        }
-        if (ch == '&') {
-            if (std.mem.startsWith(u8, input[i..], "&quot;")) {
-                try out.append(allocator, '"');
-                i += 6;
-                continue;
-            } else if (std.mem.startsWith(u8, input[i..], "&amp;")) {
-                try out.append(allocator, '&');
-                i += 5;
-                continue;
-            } else if (std.mem.startsWith(u8, input[i..], "&lt;")) {
-                try out.append(allocator, '<');
-                i += 4;
-                continue;
-            } else if (std.mem.startsWith(u8, input[i..], "&gt;")) {
-                try out.append(allocator, '>');
-                i += 4;
-                continue;
-            } else if (std.mem.startsWith(u8, input[i..], "&#39;") or std.mem.startsWith(u8, input[i..], "&apos;")) {
-                try out.append(allocator, '\'');
-                i += if (input[i + 1] == '#') @as(usize, 5) else 6;
-                continue;
-            }
-        }
-        try out.append(allocator, ch);
+        try text.append(allocator, input[i]);
         i += 1;
     }
-    return out.toOwnedSlice(allocator);
+    return decodeHtmlEntities(allocator, text.items);
 }
 
 /// Extracts inner text of the first `<tag ...>...</tag>` occurrence in an XML fragment.
@@ -212,7 +183,23 @@ pub fn xmlTagText(xml: []const u8, tag: []const u8) ?[]const u8 {
     return null;
 }
 
-/// Decodes common named HTML/XML entities and numeric (`&#NNN;`, `&#xHHH;`) character references.
+const named_entities = std.StaticStringMap([]const u8).initComptime(.{
+    .{ "amp", "&" },     .{ "lt", "<" },      .{ "gt", ">" },      .{ "quot", "\"" },  .{ "apos", "'" },
+    .{ "nbsp", " " },    .{ "ensp", " " },    .{ "emsp", " " },    .{ "thinsp", " " }, .{ "middot", "·" },
+    .{ "hellip", "…" },  .{ "mdash", "—" },   .{ "ndash", "–" },   .{ "lsquo", "‘" },  .{ "rsquo", "’" },
+    .{ "ldquo", "“" },   .{ "rdquo", "”" },   .{ "laquo", "«" },   .{ "raquo", "»" },  .{ "lsaquo", "‹" },
+    .{ "rsaquo", "›" },  .{ "bull", "•" },    .{ "copy", "©" },    .{ "reg", "®" },    .{ "trade", "™" },
+    .{ "times", "×" },   .{ "divide", "÷" },  .{ "plusmn", "±" },  .{ "deg", "°" },    .{ "sect", "§" },
+    .{ "para", "¶" },    .{ "euro", "€" },    .{ "pound", "£" },   .{ "yen", "¥" },    .{ "cent", "¢" },
+    .{ "rarr", "→" },    .{ "larr", "←" },    .{ "uarr", "↑" },    .{ "darr", "↓" },   .{ "le", "≤" },
+    .{ "ge", "≥" },      .{ "ne", "≠" },      .{ "infin", "∞" },   .{ "frac12", "½" }, .{ "eacute", "é" },
+    .{ "egrave", "è" },  .{ "agrave", "à" },  .{ "aacute", "á" },  .{ "uuml", "ü" },   .{ "ouml", "ö" },
+    .{ "auml", "ä" },    .{ "szlig", "ß" },   .{ "ccedil", "ç" },  .{ "ntilde", "ñ" }, .{ "oacute", "ó" },
+    .{ "iacute", "í" },  .{ "uacute", "ú" },  .{ "shy", "" },      .{ "zwnj", "" },    .{ "zwj", "" },
+});
+
+/// Decodes the named references that search results use, and all numeric ones (`&#NNN;`, `&#xHHH;`).
+/// Anything else stays as it is.
 pub fn decodeHtmlEntities(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(allocator);
@@ -221,47 +208,13 @@ pub fn decodeHtmlEntities(allocator: std.mem.Allocator, input: []const u8) ![]u8
     var i: usize = 0;
     while (i < input.len) {
         if (input[i] == '&') {
-            if (std.mem.indexOfScalarPos(u8, input, i + 1, ';')) |semi| {
-                if (semi - i <= 12) {
-                    const ent = input[i + 1 .. semi];
-                    if (std.mem.eql(u8, ent, "amp")) {
-                        try out.append(allocator, '&');
-                        i = semi + 1;
-                        continue;
-                    } else if (std.mem.eql(u8, ent, "lt")) {
-                        try out.append(allocator, '<');
-                        i = semi + 1;
-                        continue;
-                    } else if (std.mem.eql(u8, ent, "gt")) {
-                        try out.append(allocator, '>');
-                        i = semi + 1;
-                        continue;
-                    } else if (std.mem.eql(u8, ent, "quot")) {
-                        try out.append(allocator, '"');
-                        i = semi + 1;
-                        continue;
-                    } else if (std.mem.eql(u8, ent, "apos") or std.mem.eql(u8, ent, "#39") or std.mem.eql(u8, ent, "#x27")) {
-                        try out.append(allocator, '\'');
-                        i = semi + 1;
-                        continue;
-                    } else if (std.mem.eql(u8, ent, "nbsp")) {
-                        try out.append(allocator, ' ');
-                        i = semi + 1;
-                        continue;
-                    } else if (ent.len >= 2 and ent[0] == '#') {
-                        const cp_opt: ?u21 = if (ent[1] == 'x' or ent[1] == 'X')
-                            std.fmt.parseInt(u21, ent[2..], 16) catch null
-                        else
-                            std.fmt.parseInt(u21, ent[1..], 10) catch null;
-                        if (cp_opt) |cp| {
-                            var utf8_buf: [4]u8 = undefined;
-                            if (std.unicode.utf8Encode(cp, &utf8_buf)) |n| {
-                                try out.appendSlice(allocator, utf8_buf[0..n]);
-                                i = semi + 1;
-                                continue;
-                            } else |_| {}
-                        }
-                    }
+            const semi = std.mem.indexOfScalarPos(u8, input[0..@min(input.len, i + 13)], i + 1, ';');
+            if (semi) |end| {
+                var buf: [4]u8 = undefined;
+                if (named_entities.get(input[i + 1 .. end]) orelse numericEntity(input[i + 1 .. end], &buf)) |text| {
+                    try out.appendSlice(allocator, text);
+                    i = end + 1;
+                    continue;
                 }
             }
         }
@@ -270,6 +223,17 @@ pub fn decodeHtmlEntities(allocator: std.mem.Allocator, input: []const u8) ![]u8
     }
     return out.toOwnedSlice(allocator);
 }
+
+fn numericEntity(entity: []const u8, buf: *[4]u8) ?[]const u8 {
+    if (entity.len < 2 or entity[0] != '#') return null;
+    const hex = entity[1] == 'x' or entity[1] == 'X';
+    const code = std.fmt.parseInt(u21, entity[if (hex) 2 else 1..], if (hex) 16 else 10) catch return null;
+    if (code < 0x20) return null;
+    const n = std.unicode.utf8Encode(code, buf) catch return null;
+    return buf[0..n];
+}
+
+pub const truncateUtf8 = @import("../text.zig").truncateUtf8;
 
 /// Collapses runs of ASCII whitespace (spaces, tabs, CR, LF) into single spaces and trims ends.
 pub fn collapseWhitespace(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
@@ -306,6 +270,18 @@ test "urlEncode and stripHtmlTags" {
     const dec = try decodeHtmlEntities(t.allocator, "Verneri &#197;berg &amp; &#x27;Zig&#x27;");
     defer t.allocator.free(dec);
     try t.expectEqualStrings("Verneri Åberg & 'Zig'", dec);
+
+    const cases = [_][2][]const u8{
+        .{ "a &middot; b&hellip; <b>c</b>", "a · b… c" },
+        .{ "x < y and y > z", "x < y and y > z" },
+        .{ "&lt;b&gt; stays text", "<b> stays text" },
+        .{ "AT&T; R&D &unknown; &#0;", "AT&T; R&D &unknown; &#0;" },
+    };
+    for (cases) |case| {
+        const got = try stripHtmlTags(t.allocator, case[0]);
+        defer t.allocator.free(got);
+        try t.expectEqualStrings(case[1], got);
+    }
 }
 
 test {

@@ -24,6 +24,7 @@ pub fn search(arena: std.mem.Allocator, req: types.SearchRequest) !types.EngineO
     const headers = [_][]const u8{"Accept-Language: ja,en-US;q=0.8,en;q=0.6"};
     const resp = http.get(arena, url, .{
         .timeout_ms = req.timeout_ms,
+        .deadline = req.deadline,
         .proxy = req.proxy,
         .cookie_header = req.cookie_header,
         .impersonate = true,

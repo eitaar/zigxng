@@ -1,4 +1,4 @@
-//! Stack Exchange API v2.3 adapter (`api.stackexchange.com/2.3/search/advanced`, site=stackoverflow).
+//! Stack Exchange API v2.3 adapter (`api.stackexchange.com/2.3/search/excerpts`, site=stackoverflow).
 //! Free, unauthenticated (300 req/day/IP) with strict IP-safety guardrails:
 //! - Honors JSON `backoff` field and short-circuits when `quota_remaining <= 10`.
 //! - Decodes HTML entities (`&amp;`, `&#197;`, `&#x27;`) in question titles.
@@ -8,15 +8,14 @@ const std = @import("std");
 const types = @import("../types.zig");
 const http = @import("../http_client.zig");
 const common = @import("engines.zig");
+const dates = @import("../dates.zig");
 
 const SeItem = struct {
     question_id: i64 = 0,
     title: []const u8 = "",
-    link: []const u8 = "",
+    body: []const u8 = "",
+    question_score: ?i64 = null,
     score: i64 = 0,
-    answer_count: i64 = 0,
-    is_answered: bool = false,
-    tags: []const []const u8 = &.{},
     creation_date: i64 = 0,
 };
 
@@ -33,13 +32,14 @@ pub fn search(arena: std.mem.Allocator, req: types.SearchRequest) !types.EngineO
     const limit = @min(@max(req.max_results, 10), 20);
     const url = try std.fmt.allocPrint(
         arena,
-        "https://api.stackexchange.com/2.3/search/advanced?order=desc&sort=relevance&q={s}&site=stackoverflow&pagesize={d}",
+        "https://api.stackexchange.com/2.3/search/excerpts?order=desc&sort=relevance&q={s}&site=stackoverflow&pagesize={d}",
         .{ encoded, limit },
     );
 
     const headers = [_][]const u8{"Accept: application/json"};
     const resp = http.get(arena, url, .{
         .timeout_ms = req.timeout_ms,
+        .deadline = req.deadline,
         .proxy = req.proxy,
         .impersonate = false,
         .user_agent = "ZigXNG/0.1 (+https://github.com/zigxng)",
@@ -99,22 +99,22 @@ pub fn parseJson(arena: std.mem.Allocator, body: []const u8) ![]types.RawResult 
 fn buildResults(arena: std.mem.Allocator, se_items: []const SeItem) ![]types.RawResult {
     var out: std.ArrayList(types.RawResult) = .empty;
     for (se_items) |it| {
-        if (it.title.len == 0) continue;
-        const link = if (it.link.len > 0)
-            try arena.dupe(u8, it.link)
-        else
-            try std.fmt.allocPrint(arena, "https://stackoverflow.com/questions/{d}", .{it.question_id});
+        if (it.title.len == 0 or it.question_id == 0) continue;
+        const link = try std.fmt.allocPrint(arena, "https://stackoverflow.com/questions/{d}", .{it.question_id});
+        // A question and its answers are separate items.
+        const seen = for (out.items) |r| {
+            if (std.mem.eql(u8, r.url, link)) break true;
+        } else false;
+        if (seen) continue;
 
-        const title = try common.decodeHtmlEntities(arena, it.title);
-        const status_str = if (it.is_answered) "answered" else "unanswered";
-        const snippet = try std.fmt.allocPrint(arena, "Stack Overflow: score {d}, {d} answers ({s})", .{ it.score, it.answer_count, status_str });
-
+        const body = try common.collapseWhitespace(arena, try common.stripHtmlTags(arena, it.body));
         try out.append(arena, .{
             .url = link,
-            .title = title,
-            .content = snippet,
+            .title = try common.stripHtmlTags(arena, it.title),
+            .content = try std.fmt.allocPrint(arena, "Stack Overflow (score {d}): {s}", .{ it.question_score orelse it.score, common.truncateUtf8(body, 400) }),
             .engine = .stackexchange,
             .position = out.items.len + 1,
+            .published_date = if (it.creation_date > 0) try dates.format(arena, dates.fromSeconds(it.creation_date)) else null,
         });
     }
     return out.toOwnedSlice(arena);
@@ -123,7 +123,8 @@ fn buildResults(arena: std.mem.Allocator, se_items: []const SeItem) ![]types.Raw
 test "parses Stack Exchange JSON and decodes HTML entities in title" {
     const sample =
         \\{"items":[
-        \\  {"question_id":71186556,"title":"Zig &amp; C interop &#39;extern&#39;","link":"https://stackoverflow.com/questions/71186556","score":42,"answer_count":3,"is_answered":true}
+        \\  {"item_type":"answer","question_id":71186556,"title":"Zig &amp; C interop &#39;extern&#39;","body":"Use <span class=\"highlight\">extern</span>\n struct.","question_score":42,"score":7,"creation_date":1645228800},
+        \\  {"item_type":"question","question_id":71186556,"title":"Zig &amp; C interop &#39;extern&#39;","body":"How do I","score":42}
         \\],"quota_remaining":299}
     ;
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -133,4 +134,6 @@ test "parses Stack Exchange JSON and decodes HTML entities in title" {
     try std.testing.expectEqual(@as(usize, 1), items.len);
     try std.testing.expectEqualStrings("Zig & C interop 'extern'", items[0].title);
     try std.testing.expectEqualStrings("https://stackoverflow.com/questions/71186556", items[0].url);
+    try std.testing.expectEqualStrings("Stack Overflow (score 42): Use extern struct.", items[0].content);
+    try std.testing.expectEqualStrings("2022-02-19", items[0].published_date.?);
 }

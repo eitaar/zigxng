@@ -28,8 +28,10 @@ const EgovItem = struct {
     sentences: []const EgovSentence = &.{},
 };
 
+/// `/keyword` answers with `items`, `/laws` with `laws`.
 const EgovResponse = struct {
-    items: []const EgovItem,
+    items: ?[]const EgovItem = null,
+    laws: ?[]const EgovItem = null,
 };
 
 const EgovError = struct {
@@ -54,17 +56,41 @@ fn firstTerms(arena: std.mem.Allocator, query: []const u8, max_terms: usize) ![]
 }
 
 pub fn search(arena: std.mem.Allocator, req: types.SearchRequest) !types.EngineOutcome {
+    if (lawName(req.query)) |name| {
+        const url = try std.fmt.allocPrint(arena, "https://laws.e-gov.go.jp/api/2/laws?law_title={s}&limit=5&response_format=json", .{try common.urlEncode(arena, name)});
+        const outcome = try fetch(arena, req, url);
+        if (outcome == .ok or outcome.err.kind != .empty) return outcome;
+    }
     const encoded = try common.urlEncode(arena, try firstTerms(arena, req.query, max_keyword_terms));
     const limit = @min(@max(req.max_results, 10), 15);
-    const url = try std.fmt.allocPrint(
+    return fetch(arena, req, try std.fmt.allocPrint(
         arena,
         "https://laws.e-gov.go.jp/api/2/keyword?keyword={s}&limit={d}&sentences_limit=1&sentence_text_size=160&response_format=json",
         .{ encoded, limit },
-    );
+    ));
+}
 
+/// The word of the query that is the name of a law, such as 労働基準法 or 道路交通法施行令.
+fn lawName(query: []const u8) ?[]const u8 {
+    var it = std.mem.tokenizeAny(u8, query, " \t\r\n");
+    while (it.next()) |ascii_word| {
+        var parts = std.mem.splitSequence(u8, ascii_word, "\u{3000}");
+        while (parts.next()) |word| {
+            for ([_][]const u8{ "法", "法律", "法施行令", "法施行規則" }) |ending| {
+                // 方法 and 手法 are not laws, and neither is a single character.
+                if (std.mem.endsWith(u8, word, ending) and word.len >= 6 and
+                    !std.mem.endsWith(u8, word, "方法") and !std.mem.endsWith(u8, word, "手法") and !std.mem.endsWith(u8, word, "製法")) return word;
+            }
+        }
+    }
+    return null;
+}
+
+fn fetch(arena: std.mem.Allocator, req: types.SearchRequest, url: []const u8) !types.EngineOutcome {
     const headers = [_][]const u8{"Accept: application/json"};
     const resp = http.get(arena, url, .{
         .timeout_ms = req.timeout_ms,
+        .deadline = req.deadline,
         .proxy = req.proxy,
         .impersonate = false,
         .user_agent = "ZigXNG/0.1 (+https://github.com/zigxng)",
@@ -146,7 +172,7 @@ pub fn parseJson(arena: std.mem.Allocator, body: []const u8) error{ OutOfMemory,
     };
 
     var out: std.ArrayList(types.RawResult) = .empty;
-    for (parsed.value.items) |it| {
+    for (parsed.value.items orelse parsed.value.laws orelse return error.ParserBroken) |it| {
         const li = it.law_info orelse continue;
         const ri = it.revision_info orelse continue;
         if (li.law_id.len == 0 or ri.law_title.len == 0) continue;
@@ -219,7 +245,7 @@ test "an unreadable e-Gov 200 is parser_broken, not empty" {
     var arena_owner = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_owner.deinit();
     const arena = arena_owner.allocator();
-    for ([_][]const u8{ "<html></html>", "{\"laws\":[]}" }) |body| {
+    for ([_][]const u8{ "<html></html>", "{\"message\":\"x\"}" }) |body| {
         const outcome = try outcomeFromResponse(arena, try testResponse(arena, 200, body));
         try std.testing.expectEqual(types.EngineErrorKind.parser_broken, outcome.err.kind);
     }
@@ -231,4 +257,11 @@ test "e-Gov keyword keeps the leading words and splits on U+3000" {
     const arena = arena_owner.allocator();
     try std.testing.expectEqualStrings("確定申告 医療費控除", try firstTerms(arena, "確定申告　医療費控除  対象", max_keyword_terms));
     try std.testing.expectEqualStrings("労働基準法", try firstTerms(arena, " 労働基準法 ", max_keyword_terms));
+}
+
+test "a law named in the query is found" {
+    const t = std.testing;
+    try t.expectEqualStrings("労働基準法", lawName("労働基準法 年次有給休暇").?);
+    try t.expectEqualStrings("道路交通法施行令", lawName("反則金　道路交通法施行令").?);
+    for ([_][]const u8{ "確定申告 方法", "法 改正", "データ分析手法", "消費税 計算" }) |query| try t.expect(lawName(query) == null);
 }

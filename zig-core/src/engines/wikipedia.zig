@@ -77,6 +77,7 @@ fn fetchWiki(
     const headers = [_][]const u8{"Accept: application/json"};
     const resp = http.get(arena, url, .{
         .timeout_ms = req.timeout_ms,
+        .deadline = req.deadline,
         .proxy = req.proxy,
         .impersonate = false,
         .user_agent = "ZigXNG/0.1 (self-hosted metasearch)",

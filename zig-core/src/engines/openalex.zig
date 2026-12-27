@@ -26,6 +26,8 @@ const OaWork = struct {
     publication_date: ?[]const u8 = null,
     cited_by_count: i64 = 0,
     primary_location: ?OaLocation = null,
+    /// Word -> places in the abstract.
+    abstract_inverted_index: ?std.json.ArrayHashMap([]const u32) = null,
 };
 
 const OaResponse = struct {
@@ -37,13 +39,14 @@ pub fn search(arena: std.mem.Allocator, req: types.SearchRequest) !types.EngineO
     const limit = @min(@max(req.max_results, 10), 20);
     const url = try std.fmt.allocPrint(
         arena,
-        "https://api.openalex.org/works?search={s}&per_page={d}&select=id,doi,title,display_name,publication_date,cited_by_count,primary_location",
+        "https://api.openalex.org/works?search={s}&per_page={d}&select=id,doi,title,display_name,publication_date,cited_by_count,primary_location,abstract_inverted_index",
         .{ encoded, limit },
     );
 
     const headers = [_][]const u8{"Accept: application/json"};
     const resp = http.get(arena, url, .{
         .timeout_ms = req.timeout_ms,
+        .deadline = req.deadline,
         .proxy = req.proxy,
         .impersonate = false,
         .user_agent = "ZigXNG/0.1 (+https://github.com/zigxng)",
@@ -89,10 +92,8 @@ pub fn parseJson(arena: std.mem.Allocator, body: []const u8) ![]types.RawResult 
         else
             "OpenAlex";
 
-        const snippet = if (w.publication_date) |pd|
-            try std.fmt.allocPrint(arena, "{s} ({s}) · cited by {d}", .{ venue, pd, w.cited_by_count })
-        else
-            try std.fmt.allocPrint(arena, "{s} · cited by {d}", .{ venue, w.cited_by_count });
+        const abstract = if (w.abstract_inverted_index) |index| try abstractStart(arena, index) else "";
+        const snippet = try std.fmt.allocPrint(arena, "{s} · cited by {d}{s}{s}", .{ venue, w.cited_by_count, if (abstract.len > 0) " · " else "", abstract });
 
         try out.append(arena, .{
             .url = try arena.dupe(u8, target_url),
@@ -106,10 +107,23 @@ pub fn parseJson(arena: std.mem.Allocator, body: []const u8) ![]types.RawResult 
     return out.toOwnedSlice(arena);
 }
 
+/// The first words of an abstract, which OpenAlex gives as places of each word.
+fn abstractStart(arena: std.mem.Allocator, index: std.json.ArrayHashMap([]const u32)) ![]const u8 {
+    var words: [60][]const u8 = @splat("");
+    var it = index.map.iterator();
+    while (it.next()) |entry| {
+        for (entry.value_ptr.*) |place| {
+            if (place < words.len) words[place] = entry.key_ptr.*;
+        }
+    }
+    const joined = try std.mem.join(arena, " ", &words);
+    return common.collapseWhitespace(arena, try common.stripHtmlTags(arena, joined));
+}
+
 test "parses OpenAlex works JSON and prefers DOI" {
     const sample =
         \\{"results":[
-        \\  {"id":"https://openalex.org/W123","doi":"https://doi.org/10.1000/xyz","title":"Zero-Chrome Metasearch","publication_date":"2026-06-01","cited_by_count":17,"primary_location":{"landing_page_url":"https://example.org/p","source":{"display_name":"Systems Conf"}}}
+        \\  {"id":"https://openalex.org/W123","doi":"https://doi.org/10.1000/xyz","title":"Zero-Chrome Metasearch","publication_date":"2026-06-01","cited_by_count":17,"abstract_inverted_index":{"search":[1,4],"We":[0],"without":[2],"Chrome":[3]},"primary_location":{"landing_page_url":"https://example.org/p","source":{"display_name":"Systems Conf"}}}
         \\]}
     ;
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -118,5 +132,5 @@ test "parses OpenAlex works JSON and prefers DOI" {
     const items = try parseJson(arena.allocator(), sample);
     try std.testing.expectEqual(@as(usize, 1), items.len);
     try std.testing.expectEqualStrings("https://doi.org/10.1000/xyz", items[0].url);
-    try std.testing.expectEqualStrings("Systems Conf (2026-06-01) · cited by 17", items[0].content);
+    try std.testing.expectEqualStrings("Systems Conf · cited by 17 · We search without Chrome search", items[0].content);
 }

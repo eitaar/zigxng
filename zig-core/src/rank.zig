@@ -7,6 +7,7 @@
 const std = @import("std");
 const types = @import("types.zig");
 const router = @import("router.zig");
+const text = @import("text.zig");
 
 const rrf_k: f64 = 60.0;
 
@@ -96,6 +97,7 @@ pub fn unwrapRedirect(allocator: std.mem.Allocator, raw_url: []const u8) ![]u8 {
 pub fn cleanUrl(allocator: std.mem.Allocator, raw_url: []const u8) ![]u8 {
     const unwrapped = try unwrapRedirect(allocator, raw_url);
     defer allocator.free(unwrapped);
+    if (arxivId(unwrapped)) |id| return std.fmt.allocPrint(allocator, "https://arxiv.org/abs/{s}", .{id});
 
     const no_frag = if (std.mem.indexOfScalar(u8, unwrapped, '#')) |h| unwrapped[0..h] else unwrapped;
     const q_pos = std.mem.indexOfScalar(u8, no_frag, '?') orelse {
@@ -121,6 +123,23 @@ pub fn cleanUrl(allocator: std.mem.Allocator, raw_url: []const u8) ![]u8 {
         first = false;
     }
     return out.toOwnedSlice(allocator);
+}
+
+/// The id of the paper behind an address on arxiv.org, without the version. Also its DOI and its PDF.
+fn arxivId(url: []const u8) ?[]const u8 {
+    const prefixes = [_][]const u8{ "arxiv.org/abs/", "arxiv.org/pdf/", "arxiv.org/html/", "doi.org/10.48550/arxiv." };
+    var rest = if (std.mem.indexOf(u8, url, "://")) |i| url[i + 3 ..] else return null;
+    if (std.ascii.startsWithIgnoreCase(rest, "www.")) rest = rest[4..];
+    for (prefixes) |prefix| {
+        if (!std.ascii.startsWithIgnoreCase(rest, prefix)) continue;
+        const tail = rest[prefix.len..];
+        var end: usize = 0;
+        while (end < tail.len and (std.ascii.isDigit(tail[end]) or tail[end] == '.')) end += 1;
+        const id = std.mem.trimEnd(u8, tail[0..end], ".");
+        // Old ids like `hep-th/9901001` stay as they are.
+        return if (id.len >= 9 and id[4] == '.') id else null;
+    }
+    return null;
 }
 
 fn isTrackingParam(key: []const u8) bool {
@@ -395,30 +414,22 @@ fn queryOverlapMultiplier(query: []const u8, title: []const u8, content: []const
     return 1.0 + (0.28 * t_ratio) + (0.12 * b_ratio);
 }
 
-fn truncateUtf8(s: []const u8, max_bytes: usize) []const u8 {
-    if (s.len <= max_bytes) return s;
-    var end = max_bytes;
-    while (end > 0 and (s[end] & 0xC0) == 0x80) : (end -= 1) {}
-    return s[0..end];
-}
-
-const MergedEntry = struct {
-    url: []u8,
-    domain: []u8,
+/// One page, with everything the engines said about it.
+const Page = struct {
+    url: []const u8,
+    /// `url` is a redirect of the engine, because the page itself is not known.
+    relayed: bool,
+    domain: []const u8,
     title: []const u8,
     content: []const u8,
-    primary_engine: types.EngineId,
-    category: []const u8,
     published_date: ?[]const u8,
     engines: std.ArrayList(types.EngineId) = .empty,
     positions: std.ArrayList(usize) = .empty,
     score: f64 = 0.0,
 
-    fn deinit(self: *MergedEntry, allocator: std.mem.Allocator) void {
-        allocator.free(self.url);
-        allocator.free(self.domain);
-        self.engines.deinit(allocator);
-        self.positions.deinit(allocator);
+    fn betterThan(_: void, a: Page, b: Page) bool {
+        if (a.score != b.score) return a.score > b.score;
+        return a.positions.items[0] < b.positions.items[0];
     }
 };
 
@@ -431,6 +442,72 @@ pub const RankOutput = struct {
     }
 };
 
+fn wantsDomain(req: types.SearchRequest, domain: []const u8) bool {
+    for (req.exclude_domains) |excluded| {
+        if (domainMatches(domain, excluded)) return false;
+    }
+    if (req.include_domains.len == 0) return true;
+    for (req.include_domains) |included| {
+        if (domainMatches(domain, included)) return true;
+    }
+    return false;
+}
+
+/// Search pages cut long titles and add the site name, so one title may be the start of the other.
+fn sameTitle(a: []const u8, b: []const u8) bool {
+    const x = std.mem.trimEnd(u8, a, " .…");
+    const y = std.mem.trimEnd(u8, b, " .…");
+    const n = @min(x.len, y.len);
+    return n >= 12 and std.ascii.eqlIgnoreCase(x[0..n], y[0..n]);
+}
+
+/// Merges the results of all engines into pages, most relevant first.
+fn fuse(arena: std.mem.Allocator, raw_items: []const types.RawResult, req: types.SearchRequest, category: types.QueryCategory) ![]Page {
+    var pages: std.ArrayList(Page) = .empty;
+    var by_key: std.StringHashMapUnmanaged(usize) = .empty;
+
+    // Results that hide their page come last, so that they can join a page that is already known.
+    for ([_]bool{ false, true }) |relayed| for (raw_items) |item| {
+        if (relayed != (item.host.len > 0)) continue;
+        const url = try cleanUrl(arena, item.url);
+        if (!isSafeResultUrl(url)) continue;
+        const domain = try std.ascii.allocLowerString(arena, extractDomain(if (relayed) item.host else url));
+        if (domain.len == 0 or !wantsDomain(req, domain)) continue;
+
+        const known: ?usize = if (relayed) for (pages.items, 0..) |page, i| {
+            if (std.mem.eql(u8, page.domain, domain) and sameTitle(page.title, item.title)) break i;
+        } else null else null;
+        const slot = try by_key.getOrPut(arena, try dedupKey(arena, url));
+        const index = known orelse if (slot.found_existing) slot.value_ptr.* else blk: {
+            try pages.append(arena, .{
+                .url = url,
+                .relayed = relayed,
+                .domain = domain,
+                .title = item.title,
+                .content = item.content,
+                .published_date = item.published_date,
+            });
+            break :blk pages.items.len - 1;
+        };
+        slot.value_ptr.* = index;
+
+        const page = &pages.items[index];
+        if (item.content.len > page.content.len) page.content = item.content;
+        if (page.published_date == null) page.published_date = item.published_date;
+        if (std.mem.indexOfScalar(types.EngineId, page.engines.items, item.engine) != null) continue;
+        try page.engines.append(arena, item.engine);
+        try page.positions.append(arena, item.position);
+        const position: f64 = @floatFromInt(@max(item.position, 1));
+        page.score += router.weight(category, item.engine) / (rrf_k + position);
+    };
+
+    for (pages.items) |*page| {
+        page.score *= domainQualityMultiplier(page.domain) * queryOverlapMultiplier(req.query, page.title, page.content, page.url);
+    }
+    std.mem.sort(Page, pages.items, {}, Page.betterThan);
+    return pages.items;
+}
+
 pub fn rankResults(
     backing_allocator: std.mem.Allocator,
     raw_items: []const types.RawResult,
@@ -440,175 +517,75 @@ pub fn rankResults(
     var arena_owner = std.heap.ArenaAllocator.init(backing_allocator);
     errdefer arena_owner.deinit();
     const arena = arena_owner.allocator();
-
-    var map = std.StringHashMap(usize).init(backing_allocator);
-    defer {
-        var kit = map.keyIterator();
-        while (kit.next()) |k| backing_allocator.free(k.*);
-        map.deinit();
-    }
-
-    var entries: std.ArrayList(MergedEntry) = .empty;
-    defer {
-        for (entries.items) |*e| e.deinit(backing_allocator);
-        entries.deinit(backing_allocator);
-    }
-
-    for (raw_items) |item| {
-        const cleaned = try cleanUrl(backing_allocator, item.url);
-        errdefer backing_allocator.free(cleaned);
-
-        if (!isSafeResultUrl(cleaned)) {
-            backing_allocator.free(cleaned);
-            continue;
-        }
-
-        const dom = extractDomain(cleaned);
-        if (dom.len == 0) {
-            backing_allocator.free(cleaned);
-            continue;
-        }
-
-        if (req.include_domains.len > 0) {
-            var matched = false;
-            for (req.include_domains) |inc| {
-                if (domainMatches(dom, inc)) {
-                    matched = true;
-                    break;
-                }
-            }
-            if (!matched) {
-                backing_allocator.free(cleaned);
-                continue;
-            }
-        }
-        if (req.exclude_domains.len > 0) {
-            var excluded = false;
-            for (req.exclude_domains) |exc| {
-                if (domainMatches(dom, exc)) {
-                    excluded = true;
-                    break;
-                }
-            }
-            if (excluded) {
-                backing_allocator.free(cleaned);
-                continue;
-            }
-        }
-
-        const key = try dedupKey(backing_allocator, cleaned);
-        const w = router.weight(category, item.engine);
-        const pos_f: f64 = @floatFromInt(@max(item.position, 1));
-        const rrf_delta = (w / (rrf_k + pos_f)) * domainQualityMultiplier(dom);
-
-        if (map.get(key)) |idx| {
-            backing_allocator.free(key);
-            backing_allocator.free(cleaned);
-            var e = &entries.items[idx];
-            var seen_engine = false;
-            for (e.engines.items) |eng| {
-                if (eng == item.engine) {
-                    seen_engine = true;
-                    break;
-                }
-            }
-            if (!seen_engine) {
-                try e.engines.append(backing_allocator, item.engine);
-                try e.positions.append(backing_allocator, item.position);
-                e.score += rrf_delta;
-            }
-            if (item.content.len > e.content.len) e.content = item.content;
-            if (e.published_date == null and item.published_date != null) e.published_date = item.published_date;
-        } else {
-            const idx = entries.items.len;
-            const dom_owned = try backing_allocator.dupe(u8, dom);
-            errdefer backing_allocator.free(dom_owned);
-            var entry: MergedEntry = .{
-                .url = cleaned,
-                .domain = dom_owned,
-                .title = item.title,
-                .content = item.content,
-                .primary_engine = item.engine,
-                .category = item.engine.category(),
-                .published_date = item.published_date,
-                .score = rrf_delta,
-            };
-            errdefer entry.deinit(backing_allocator);
-            try entry.engines.append(backing_allocator, item.engine);
-            try entry.positions.append(backing_allocator, item.position);
-            try entries.append(backing_allocator, entry);
-            try map.put(key, idx);
-        }
-    }
-
-    // Apply query-term lexical overlap reranking multiplier on top of fused RRF scores.
-    for (entries.items) |*e| {
-        e.score *= queryOverlapMultiplier(req.query, e.title, e.content, e.url);
-    }
-
-    // Sort descending by score (tie-break by earlier best position).
-    std.mem.sort(MergedEntry, entries.items, {}, struct {
-        fn lessThan(_: void, a: MergedEntry, b: MergedEntry) bool {
-            if (a.score != b.score) return a.score > b.score;
-            return a.positions.items[0] < b.positions.items[0];
-        }
-    }.lessThan);
-
-    var domain_counts = std.StringHashMap(usize).init(backing_allocator);
-    defer domain_counts.deinit();
+    var scratch_owner = std.heap.ArenaAllocator.init(backing_allocator);
+    defer scratch_owner.deinit();
+    const scratch = scratch_owner.allocator();
 
     const enforce_cap = req.max_per_domain > 0 and req.include_domains.len == 0;
+    var domain_counts: std.StringHashMapUnmanaged(usize) = .empty;
     var final_list: std.ArrayList(types.RankedResult) = .empty;
     var remaining_chars: usize = req.max_chars;
 
-    for (entries.items) |e| {
+    for (try fuse(scratch, raw_items, req, category)) |page| {
         if (final_list.items.len >= req.max_results) break;
-        const opaque_redir = std.mem.startsWith(u8, e.url, "https://search.brave.com/go/v1/") or
-            std.mem.startsWith(u8, e.url, "https://news.google.com/rss/articles/");
-        if (enforce_cap and !opaque_redir) {
-            const count = domain_counts.get(e.domain) orelse 0;
-            const cap = effectiveDomainCap(category, e.domain, req.max_per_domain);
-            if (count >= cap) continue;
-            try domain_counts.put(e.domain, count + 1);
-        }
+        const count = try domain_counts.getOrPutValue(scratch, page.domain, 0);
+        if (enforce_cap and count.value_ptr.* >= effectiveDomainCap(category, page.domain, req.max_per_domain)) continue;
+        count.value_ptr.* += 1;
 
-        const url_copy = try arena.dupe(u8, e.url);
-        const dom_copy = try arena.dupe(u8, e.domain);
-        const title_copy = try arena.dupe(u8, e.title);
-        var content_slice = e.content;
+        var content = page.content;
         if (req.max_chars > 0) {
-            if (remaining_chars == 0) {
-                content_slice = "";
-            } else {
-                const per_item_cap = @min(remaining_chars, @max(req.max_chars / @max(req.max_results, 1), 160));
-                content_slice = truncateUtf8(content_slice, per_item_cap);
-                remaining_chars -|= content_slice.len;
-            }
+            const per_item_cap = @max(req.max_chars / @max(req.max_results, 1), 160);
+            content = text.truncateUtf8(content, @min(remaining_chars, per_item_cap));
+            remaining_chars -= content.len;
         }
-        const content_copy = try arena.dupe(u8, content_slice);
-        const engines_copy = try arena.dupe(types.EngineId, e.engines.items);
-        const positions_copy = try arena.dupe(usize, e.positions.items);
-        const pub_copy = if (e.published_date) |p| try arena.dupe(u8, p) else null;
-
         try final_list.append(arena, .{
             .rank = final_list.items.len + 1,
-            .url = url_copy,
-            .title = title_copy,
-            .content = content_copy,
-            .engine = e.primary_engine,
-            .engines = engines_copy,
-            .positions = positions_copy,
-            .score = e.score,
-            .category = e.category,
-            .domain = dom_copy,
-            .published_date = pub_copy,
+            .url = try arena.dupe(u8, page.url),
+            .title = try arena.dupe(u8, page.title),
+            .content = try arena.dupe(u8, content),
+            .engine = page.engines.items[0],
+            .engines = try arena.dupe(types.EngineId, page.engines.items),
+            .positions = try arena.dupe(usize, page.positions.items),
+            .score = page.score,
+            .category = page.engines.items[0].category(),
+            .domain = try arena.dupe(u8, page.domain),
+            .published_date = if (page.published_date) |p| try arena.dupe(u8, p) else null,
         });
     }
 
-    return .{
-        .items = try final_list.toOwnedSlice(arena),
-        .arena_owner = arena_owner,
+    return .{ .items = try final_list.toOwnedSlice(arena), .arena_owner = arena_owner };
+}
+
+test "a result that hides its page joins the known page of the same site and title" {
+    const t = std.testing;
+    const relay = "https://search.brave.com/go/v1/";
+    const raw = [_]types.RawResult{
+        .{ .url = relay ++ "a", .host = "www.postgresql.org", .title = "PostgreSQL: Documentation: 19: VACUUM", .content = "a long snippet of the page", .engine = .brave, .position = 1 },
+        .{ .url = relay ++ "b", .host = "www.postgresql.org", .title = "PostgreSQL: Documentation: 19: 24.1. Routine Vacuuming", .content = "", .engine = .brave, .position = 2 },
+        .{ .url = "https://www.postgresql.org/docs/current/sql-vacuum.html", .title = "PostgreSQL: Documentation: 19: VA...", .content = "", .engine = .yahoo_jp, .position = 1 },
     };
+    var out = try rankResults(t.allocator, &raw, .{ .query = "postgresql vacuum" }, .tech);
+    defer out.deinit();
+    try t.expectEqual(@as(usize, 2), out.items.len);
+    try t.expectEqualStrings("https://www.postgresql.org/docs/current/sql-vacuum.html", out.items[0].url);
+    try t.expectEqual(@as(usize, 2), out.items[0].engines.len);
+    try t.expectEqualStrings("a long snippet of the page", out.items[0].content);
+    try t.expectEqualStrings("postgresql.org", out.items[1].domain);
+}
+
+test "one arXiv paper is one page, whatever its address" {
+    const t = std.testing;
+    const raw = [_]types.RawResult{
+        .{ .url = "http://arxiv.org/abs/1706.03762v7", .title = "Attention Is All You Need", .content = "", .engine = .arxiv, .position = 1 },
+        .{ .url = "https://doi.org/10.48550/arXiv.1706.03762", .title = "Attention Is All You Need", .content = "", .engine = .openalex, .position = 1 },
+        .{ .url = "https://arxiv.org/pdf/1706.03762.pdf", .title = "Attention Is All You Need", .content = "", .engine = .yahoo_jp, .position = 1 },
+        .{ .url = "https://arxiv.org/list/cs.CL/recent", .title = "attention", .content = "", .engine = .yahoo_jp, .position = 2 },
+    };
+    var out = try rankResults(t.allocator, &raw, .{ .query = "attention" }, .academic);
+    defer out.deinit();
+    try t.expectEqual(@as(usize, 2), out.items.len);
+    try t.expectEqualStrings("https://arxiv.org/abs/1706.03762", out.items[0].url);
+    try t.expectEqual(@as(usize, 3), out.items[0].engines.len);
 }
 
 test "unwraps ddg, yahoo, google redirects and strips utm params" {

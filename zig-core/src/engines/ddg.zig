@@ -37,6 +37,7 @@ pub fn search(arena: std.mem.Allocator, req: types.SearchRequest, is_japanese: b
     const init_headers = [_][]const u8{lang_hdr};
     const init_resp = http.get(arena, init_url, .{
         .timeout_ms = req.timeout_ms,
+        .deadline = req.deadline,
         .proxy = req.proxy,
         .cookie_header = if (cookie_hdr.len > 0) cookie_hdr else null,
         .impersonate = true,
@@ -72,6 +73,7 @@ pub fn search(arena: std.mem.Allocator, req: types.SearchRequest, is_japanese: b
     };
     const djs_resp = http.get(arena, djs_url, .{
         .timeout_ms = req.timeout_ms,
+        .deadline = req.deadline,
         .proxy = req.proxy,
         .cookie_header = if (cookie_hdr.len > 0) cookie_hdr else null,
         .impersonate = true,
@@ -167,15 +169,11 @@ pub fn parseDjs(arena: std.mem.Allocator, body: []const u8) ![]types.RawResult {
         if (std.mem.indexOf(u8, url, "duckduckgo.com/y.js") != null) continue;
 
         const title_raw = jsonStr(obj, "t") orelse continue;
-        const title_s = try common.stripHtmlTags(arena, title_raw);
-        const title_d = try common.decodeHtmlEntities(arena, title_s);
-        const title = try common.collapseWhitespace(arena, title_d);
+        const title = try common.collapseWhitespace(arena, try common.stripHtmlTags(arena, title_raw));
         if (title.len == 0) continue;
 
         const snippet = if (jsonStr(obj, "a")) |a_raw| blk: {
-            const s1 = try common.stripHtmlTags(arena, a_raw);
-            const s2 = try common.decodeHtmlEntities(arena, s1);
-            break :blk try common.collapseWhitespace(arena, s2);
+            break :blk try common.collapseWhitespace(arena, try common.stripHtmlTags(arena, a_raw));
         } else "";
 
         try out.append(arena, .{

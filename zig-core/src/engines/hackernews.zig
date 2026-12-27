@@ -39,6 +39,7 @@ pub fn search(arena: std.mem.Allocator, req: types.SearchRequest) !types.EngineO
     const headers = [_][]const u8{"Accept: application/json"};
     const resp = http.get(arena, url, .{
         .timeout_ms = req.timeout_ms,
+        .deadline = req.deadline,
         .proxy = req.proxy,
         .impersonate = false,
         .user_agent = "ZigXNG/0.1 (+https://github.com/zigxng)",

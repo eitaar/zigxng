@@ -32,6 +32,7 @@ pub fn search(arena: std.mem.Allocator, req: types.SearchRequest, is_japanese: b
     };
     const resp = http.get(arena, url, .{
         .timeout_ms = req.timeout_ms,
+        .deadline = req.deadline,
         .proxy = req.proxy,
         .cookie_header = req.cookie_header,
         .impersonate = true,
@@ -94,17 +95,11 @@ pub fn parseRss(arena: std.mem.Allocator, xml: []const u8, max_items: usize) ![]
         else
             null;
 
-        const snippet = if (source_name.len > 0 and pub_date != null)
-            try std.fmt.allocPrint(arena, "{s} ({s})", .{ source_name, pub_date.? })
-        else if (source_name.len > 0)
-            source_name
-        else
-            "";
-
         try out.append(arena, .{
             .url = try arena.dupe(u8, link),
             .title = clean_title,
-            .content = snippet,
+            .content = source_name,
+            .host = sourceHost(block),
             .engine = .google_news,
             .position = out.items.len + 1,
             .published_date = pub_date,
@@ -112,6 +107,17 @@ pub fn parseRss(arena: std.mem.Allocator, xml: []const u8, max_items: usize) ![]
     }
 
     return out.toOwnedSlice(arena);
+}
+
+/// `<source url="https://www.nikkei.com">` names the site, which the link of the item hides.
+fn sourceHost(item: []const u8) []const u8 {
+    const marker = "<source url=\"";
+    const start = (std.mem.indexOf(u8, item, marker) orelse return "") + marker.len;
+    const end = std.mem.indexOfScalarPos(u8, item, start, '"') orelse return "";
+    const url = item[start..end];
+    const scheme = std.mem.indexOf(u8, url, "://") orelse return "";
+    const host = url[scheme + 3 ..];
+    return host[0 .. std.mem.indexOfScalar(u8, host, '/') orelse host.len];
 }
 
 test "parses Google News RSS item and strips publisher suffix" {
@@ -132,5 +138,6 @@ test "parses Google News RSS item and strips publisher suffix" {
     try std.testing.expectEqual(@as(usize, 1), items.len);
     try std.testing.expectEqualStrings("Zig 0.17 Released & Benchmarked", items[0].title);
     try std.testing.expectEqualStrings("https://news.google.com/rss/articles/CBMiTest123", items[0].url);
-    try std.testing.expectEqualStrings("Tech News (Sat, 26 Dec 2026 09:00:00 GMT)", items[0].content);
+    try std.testing.expectEqualStrings("Tech News", items[0].content);
+    try std.testing.expectEqualStrings("technews.example", items[0].host);
 }

@@ -36,6 +36,7 @@ pub fn search(arena: std.mem.Allocator, req: types.SearchRequest) !types.EngineO
     const headers = [_][]const u8{"Accept: application/json"};
     const resp = http.get(arena, url, .{
         .timeout_ms = req.timeout_ms,
+        .deadline = req.deadline,
         .proxy = req.proxy,
         .impersonate = false,
         .user_agent = "ZigXNG/0.1 (+https://github.com/zigxng)",
@@ -153,12 +154,7 @@ fn buildSnippet(arena: std.mem.Allocator, it: QiitaItem) ![]u8 {
     return buf.toOwnedSlice(arena);
 }
 
-fn truncateUtf8(s: []const u8, max_bytes: usize) []const u8 {
-    if (s.len <= max_bytes) return s;
-    var end = max_bytes;
-    while (end > 0 and (s[end] & 0xC0) == 0x80) : (end -= 1) {}
-    return s[0..end];
-}
+const truncateUtf8 = common.truncateUtf8;
 
 test "parses Qiita v2 items JSON with tags and UTF-8 safe snippet" {
     const sample =

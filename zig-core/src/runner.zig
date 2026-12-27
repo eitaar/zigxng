@@ -7,7 +7,9 @@ const router = @import("router.zig");
 const rank = @import("rank.zig");
 const guard = @import("guard.zig");
 const query_expand = @import("query_expand.zig");
+const http = @import("http_client.zig");
 const engines = @import("engines/engines.zig");
+const dates = @import("dates.zig");
 
 fn nowWall(io: std.Io) struct { sec: i64, ms: i64 } {
     const ts = std.Io.Clock.real.now(io);
@@ -28,18 +30,28 @@ fn effectiveTimeoutMs(engine: types.EngineId, requested_ms: u31) u31 {
     return @min(requested_ms, cap);
 }
 
-fn cloneOutcomeCompact(alloc: std.mem.Allocator, res: types.EngineOutcome) !types.EngineOutcome {
+/// Copies the outcome out of the scratch memory of the engine. Dates become ISO dates here, and the date
+/// that search pages put in front of a snippet moves to where it belongs.
+fn cloneOutcomeCompact(alloc: std.mem.Allocator, res: types.EngineOutcome, now_sec: i64) !types.EngineOutcome {
     return switch (res) {
         .ok => |ok| blk: {
             const items = try alloc.alloc(types.RawResult, ok.results.len);
             for (ok.results, 0..) |r, idx| {
+                const leading = dates.takeLeading(r.content, now_sec);
+                const date = if (r.published_date) |pd|
+                    try dates.normalize(alloc, pd, now_sec)
+                else if (leading) |found|
+                    try dates.format(alloc, found.date)
+                else
+                    null;
                 items[idx] = .{
                     .url = try alloc.dupe(u8, r.url),
                     .title = try alloc.dupe(u8, r.title),
-                    .content = try alloc.dupe(u8, r.content),
+                    .content = try alloc.dupe(u8, if (leading) |found| found.rest else r.content),
                     .engine = r.engine,
                     .position = r.position,
-                    .published_date = if (r.published_date) |pd| try alloc.dupe(u8, pd) else null,
+                    .published_date = if (date) |d| try alloc.dupe(u8, d) else null,
+                    .host = try alloc.dupe(u8, r.host),
                 };
             }
             const cookies = try alloc.alloc([]const u8, ok.set_cookies.len);
@@ -126,8 +138,29 @@ fn keepRecent(arena: std.mem.Allocator, outcome: types.EngineOutcome, engine: ty
     return .{ .ok = ok };
 }
 
+/// The engines that are asked at the same time.
+const Batch = struct {
+    started_ms: i64,
+    /// Null when the caller named the engines: then every one of them is waited for.
+    enough_results: ?usize,
+    /// Slow engines get at least this long, even if another one has answered well.
+    at_least_ms: i64,
+    deadline: types.Deadline = .{},
+
+    /// A search does not wait long for the rest once a general web engine has answered well.
+    const grace_ms = 250;
+
+    fn answered(self: *Batch, engine: types.EngineId, outcome: types.EngineOutcome) void {
+        const enough = self.enough_results orelse return;
+        if (outcome != .ok or outcome.ok.results.len < enough) return;
+        if (!std.mem.eql(u8, engine.category(), "general")) return;
+        self.deadline.bringForward(@max(types.Deadline.nowMs() + grace_ms, self.started_ms + self.at_least_ms));
+    }
+};
+
 const WorkerSlot = struct {
     allocator: std.mem.Allocator,
+    batch: *Batch,
     io: std.Io,
     guard_db: ?*guard.GuardDb,
     engine: types.EngineId,
@@ -139,12 +172,28 @@ const WorkerSlot = struct {
     /// How long the search may be held up by the spacing of one engine.
     fn maxWaitMs(self: *const WorkerSlot) u64 {
         if (self.req.engines.len > 0) return 60_000; // Asked for by name, so wait for it.
-        // The only general web engine that Japanese searches ask first. Agents often search four at a time.
+        // The general web engine that every search asks first. Agents often search four at a time.
         if (self.engine == .yahoo_jp) return 3_000;
-        return 1_200;
+        return 600;
+    }
+
+    /// False when the search ended first.
+    fn waitForTurn(self: *WorkerSlot, wait_ms: u64) bool {
+        const until = types.Deadline.nowMs() + @as(i64, @intCast(wait_ms));
+        while (true) {
+            const left = until - types.Deadline.nowMs();
+            if (self.batch.deadline.leftMs() <= 0) return false;
+            if (left <= 0) return true;
+            std.Io.sleep(self.io, .fromMilliseconds(@min(left, 25)), .awake) catch return false;
+        }
     }
 
     fn run(self: *WorkerSlot) void {
+        self.ask();
+        self.batch.answered(self.engine, self.outcome);
+    }
+
+    fn ask(self: *WorkerSlot) void {
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         const alloc = arena.allocator();
         const t0 = nowWall(self.io);
@@ -172,7 +221,11 @@ const WorkerSlot = struct {
 
                 switch (db.reserve(self.engine, t0.sec, t0.ms, self.maxWaitMs())) {
                     .proceed => {},
-                    .wait_ms => |w| std.Io.sleep(self.io, .fromMilliseconds(@intCast(w)), .awake) catch {},
+                    .wait_ms => |w| if (!self.waitForTurn(w)) {
+                        self.outcome = .{ .err = .{ .engine = self.engine, .kind = .timeout, .detail = engines.stopped_detail } };
+                        self.arena_owner = arena;
+                        return;
+                    },
                     .skip_spacing => |w| {
                         const detail = std.fmt.allocPrint(alloc, "polite spacing skip ({d}ms wait)", .{w}) catch "polite spacing skip";
                         self.outcome = .{ .err = .{
@@ -199,6 +252,7 @@ const WorkerSlot = struct {
 
         var req_local = self.req;
         req_local.timeout_ms = effectiveTimeoutMs(self.engine, self.req.timeout_ms);
+        req_local.deadline = &self.batch.deadline;
         var cookie_lease: ?guard.CookieLease = null;
         defer if (cookie_lease) |*cl| cl.deinit(self.allocator);
         var token_lease: ?guard.CookieLease = null;
@@ -219,7 +273,7 @@ const WorkerSlot = struct {
             defer scratch.deinit();
             const raw_res = engines.runEngine(scratch.allocator(), self.engine, req_local, self.is_japanese) catch |err|
                 types.EngineOutcome{ .err = .{ .engine = self.engine, .kind = .network, .detail = @errorName(err) } };
-            break :blk cloneOutcomeCompact(alloc, raw_res) catch
+            break :blk cloneOutcomeCompact(alloc, raw_res, t0.sec) catch
                 types.EngineOutcome{ .err = .{ .engine = self.engine, .kind = .network, .detail = "OutOfMemory" } };
         };
 
@@ -363,6 +417,11 @@ pub fn executeSearchWithGuard(
         rank_out = try rank.rankResults(gpa, raw_all.items, req, rp.category);
     }
 
+    if (findDestinations(gpa, io, guard_ptr, arena, req, rank_out.items, raw_all.items)) {
+        rank_out.deinit();
+        rank_out = try rank.rankResults(gpa, raw_all.items, req, rp.category);
+    }
+
     const end_ts = std.Io.Clock.awake.now(io);
     const elapsed_ns = end_ts.nanoseconds - start_ts.nanoseconds;
     const elapsed_ms: u64 = @intCast(@max(@divTrunc(elapsed_ns, std.time.ns_per_ms), 0));
@@ -379,6 +438,73 @@ pub fn executeSearchWithGuard(
         .rank_out = rank_out,
         .arena_owner = arena_owner,
     };
+}
+
+/// Brave often links to a page of its own. For the results that made it into the answer, this reads where
+/// they lead and corrects `raw_all`. False when nothing changed.
+fn findDestinations(
+    gpa: std.mem.Allocator,
+    io: std.Io,
+    guard_ptr: ?*guard.GuardDb,
+    arena: std.mem.Allocator,
+    req: types.SearchRequest,
+    ranked: []const types.RankedResult,
+    raw_all: []types.RawResult,
+) bool {
+    const Lookup = struct {
+        relay: []const u8,
+        arena_owner: std.heap.ArenaAllocator,
+        opts: http.FetchOpts,
+        found: ?[]const u8 = null,
+        thread: ?std.Thread = null,
+
+        fn run(self: *@This()) void {
+            self.found = engines.brave.destination(self.arena_owner.allocator(), self.relay, self.opts);
+        }
+    };
+    const now = nowWall(io);
+    var lookups: [8]Lookup = undefined;
+    var count: usize = 0;
+    var changed = false;
+    for (ranked) |result| {
+        if (count == lookups.len) break;
+        if (!engines.brave.isRelay(result.url)) continue;
+        if (guard_ptr) |db| if (db.getCachedResults(arena, .brave, result.url, now.sec)) |hit| {
+            setDestination(raw_all, result.url, hit[0].url);
+            changed = true;
+            continue;
+        };
+        lookups[count] = .{
+            .relay = result.url,
+            .arena_owner = .init(gpa),
+            .opts = .{ .timeout_ms = 900, .proxy = req.proxy },
+        };
+        count += 1;
+    }
+    for (lookups[0..count]) |*lookup| {
+        lookup.thread = std.Thread.spawn(.{ .stack_size = 512 * 1024 }, Lookup.run, .{lookup}) catch null;
+        if (lookup.thread == null) lookup.run();
+    }
+    for (lookups[0..count]) |*lookup| {
+        if (lookup.thread) |thread| thread.join();
+        defer lookup.arena_owner.deinit();
+        const url = arena.dupe(u8, lookup.found orelse continue) catch continue;
+        setDestination(raw_all, lookup.relay, url);
+        changed = true;
+        if (guard_ptr) |db| {
+            const entry: types.RawResult = .{ .url = url, .title = "", .content = "", .engine = .brave, .position = 1 };
+            db.putCachedResults(gpa, lookup.relay, &.{entry}, now.sec, guard.default_cache_ttl_secs);
+        }
+    }
+    return changed;
+}
+
+fn setDestination(raw_all: []types.RawResult, relay: []const u8, url: []const u8) void {
+    for (raw_all) |*raw| {
+        if (!std.mem.eql(u8, raw.url, relay)) continue;
+        raw.url = url;
+        raw.host = "";
+    }
 }
 
 const BatchTask = struct {
@@ -420,6 +546,12 @@ fn runTaskBatch(
 ) !void {
     if (tasks.len == 0) return;
 
+    const first = tasks[0].req;
+    var batch: Batch = .{
+        .started_ms = types.Deadline.nowMs(),
+        .enough_results = if (first.engines.len > 0) null else @min(first.max_results, 6),
+        .at_least_ms = 900,
+    };
     var slots: [24]WorkerSlot = undefined;
     var threads: [24]?std.Thread = @splat(null);
     const count = @min(tasks.len, slots.len);
@@ -427,6 +559,7 @@ fn runTaskBatch(
     for (0..count) |i| {
         slots[i] = .{
             .allocator = gpa,
+            .batch = &batch,
             .io = io,
             .guard_db = guard_db,
             .engine = tasks[i].engine,
@@ -467,6 +600,7 @@ fn runTaskBatch(
                         .engine = r.engine,
                         .position = r.position + task.position_offset,
                         .published_date = if (r.published_date) |p| try arena.dupe(u8, p) else null,
+                        .host = try arena.dupe(u8, r.host),
                     });
                 }
             },
