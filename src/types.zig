@@ -254,9 +254,7 @@ pub const Deadline = struct {
 
     /// Milliseconds on the monotonic clock.
     pub fn nowMs() i64 {
-        var ts: std.c.timespec = undefined;
-        _ = std.c.clock_gettime(.MONOTONIC, &ts);
-        return @as(i64, ts.sec) * 1000 + @divTrunc(@as(i64, ts.nsec), std.time.ns_per_ms);
+        return @import("shared/sys.zig").monotonicMs();
     }
 
     /// Only ever moves the deadline earlier.

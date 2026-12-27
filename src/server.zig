@@ -7,8 +7,9 @@ const runner = @import("runner.zig");
 const output = @import("output.zig");
 const guard = @import("guard.zig");
 
+const sys = @import("shared/sys.zig");
+
 const posix = std.posix;
-const c = std.c;
 
 pub const ServerConfig = struct {
     bind: []const u8,
@@ -28,6 +29,7 @@ const max_connections = 8;
 const read_deadline_ms = 5_000;
 const write_deadline_ms = 10_000;
 const drain_deadline_ms = 3_000;
+const stop_check_ms = 500;
 
 const BindAddress = union(enum) { ip4_loopback, ip6_loopback };
 
@@ -202,13 +204,13 @@ const Server = struct {
     guard_db: ?*guard.GuardDb,
     active: std.atomic.Value(u32) = .init(0),
 
-    fn serveConnection(self: *Server, fd: posix.fd_t) void {
+    fn serveConnection(self: *Server, fd: sys.Socket) void {
         defer _ = self.active.fetchSub(1, .release);
-        defer _ = c.close(fd);
+        defer sys.close(fd);
         self.handle(fd) catch |err| std.log.warn("request failed: {s}", .{@errorName(err)});
     }
 
-    fn handle(self: *Server, fd: posix.fd_t) !void {
+    fn handle(self: *Server, fd: sys.Socket) !void {
         var arena_owner = std.heap.ArenaAllocator.init(self.gpa);
         defer arena_owner.deinit();
         const arena = arena_owner.allocator();
@@ -237,7 +239,7 @@ const Server = struct {
         }
     }
 
-    fn respondError(self: *Server, arena: std.mem.Allocator, fd: posix.fd_t, reply: Reply) !void {
+    fn respondError(self: *Server, arena: std.mem.Allocator, fd: sys.Socket, reply: Reply) !void {
         var body: std.Io.Writer.Allocating = .init(arena);
         var js: std.json.Stringify = .{ .writer = &body.writer };
         try js.write(.{ .@"error" = reply.message });
@@ -245,15 +247,15 @@ const Server = struct {
         try self.respond(arena, fd, reply.status, body.written(), false);
 
         // Closing with unread request bytes resets the connection and can drop the reply.
-        _ = c.shutdown(fd, posix.SHUT.WR);
+        sys.shutdownSend(fd);
         const deadline = nowMs(self.io) + 500;
         var sink: [4096]u8 = undefined;
-        while (waitReady(self.io, fd, posix.POLL.IN, deadline)) {
-            if (c.recv(fd, &sink, sink.len, posix.MSG.DONTWAIT) <= 0) break;
+        while (waitReady(self.io, fd, sys.POLL.IN, deadline)) {
+            if (sys.recv(fd, &sink) <= 0) break;
         }
     }
 
-    fn respond(self: *Server, arena: std.mem.Allocator, fd: posix.fd_t, status: std.http.Status, body: []const u8, head_only: bool) !void {
+    fn respond(self: *Server, arena: std.mem.Allocator, fd: sys.Socket, status: std.http.Status, body: []const u8, head_only: bool) !void {
         const allow = if (status == .method_not_allowed) "Allow: GET, HEAD\r\n" else "";
         const message = try std.fmt.allocPrint(
             arena,
@@ -263,14 +265,11 @@ const Server = struct {
         const deadline = nowMs(self.io) + write_deadline_ms;
         var rest: []const u8 = message;
         while (rest.len > 0) {
-            if (!waitReady(self.io, fd, posix.POLL.OUT, deadline)) return error.WriteTimeout;
-            const n = c.send(fd, rest.ptr, rest.len, posix.MSG.NOSIGNAL | posix.MSG.DONTWAIT);
+            if (!waitReady(self.io, fd, sys.POLL.OUT, deadline)) return error.WriteTimeout;
+            const n = sys.send(fd, rest);
             if (n > 0) {
                 rest = rest[@intCast(n)..];
-            } else switch (posix.errno(n)) {
-                .INTR, .AGAIN => {},
-                else => return error.ClientGone,
-            }
+            } else if (!sys.wouldBlock()) return error.ClientGone;
         }
     }
 };
@@ -279,27 +278,26 @@ fn nowMs(io: std.Io) i64 {
     return @intCast(@divTrunc(std.Io.Clock.awake.now(io).nanoseconds, std.time.ns_per_ms));
 }
 
-fn waitReady(io: std.Io, fd: posix.fd_t, events: i16, deadline_ms: i64) bool {
-    var fds = [_]posix.pollfd{.{ .fd = fd, .events = events, .revents = 0 }};
+fn waitReady(io: std.Io, fd: sys.Socket, events: i16, deadline_ms: i64) bool {
+    var fds = [_]sys.pollfd{.{ .fd = fd, .events = events, .revents = 0 }};
     while (true) {
         const left = deadline_ms - nowMs(io);
         if (left <= 0) return false;
-        if ((posix.poll(&fds, @intCast(left)) catch return false) > 0) return true;
+        const ready = sys.poll(&fds, @intCast(left));
+        if (ready > 0) return true;
+        if (ready < 0 and !sys.wouldBlock()) return false;
     }
 }
 
 /// Returns the request head without its terminating blank line.
-fn readHead(io: std.Io, fd: posix.fd_t, buf: []u8) error{ Closed, Timeout, HeadTooLarge }![]const u8 {
+fn readHead(io: std.Io, fd: sys.Socket, buf: []u8) error{ Closed, Timeout, HeadTooLarge }![]const u8 {
     const deadline = nowMs(io) + read_deadline_ms;
     var len: usize = 0;
     while (len < buf.len) {
-        if (!waitReady(io, fd, posix.POLL.IN, deadline)) return error.Timeout;
-        const n = c.recv(fd, buf[len..].ptr, buf.len - len, posix.MSG.DONTWAIT);
-        if (n == 0) return error.Closed;
-        if (n < 0) switch (posix.errno(n)) {
-            .INTR, .AGAIN => continue,
-            else => return error.Closed,
-        };
+        if (!waitReady(io, fd, sys.POLL.IN, deadline)) return error.Timeout;
+        const n = sys.recv(fd, buf[len..]);
+        if (n < 0 and sys.wouldBlock()) continue;
+        if (n <= 0) return error.Closed;
         const scan_from = len -| 3;
         len += @intCast(n);
         if (std.mem.indexOfPos(u8, buf[0..len], scan_from, "\r\n\r\n")) |end| return buf[0..end];
@@ -309,45 +307,56 @@ fn readHead(io: std.Io, fd: posix.fd_t, buf: []u8) error{ Closed, Timeout, HeadT
 
 /// `std.Io.net` pairs SO_REUSEADDR with SO_REUSEPORT, which would let a second server share the
 /// port silently, so the socket is opened directly with SO_REUSEADDR only.
-fn openListener(address: BindAddress, port: u16) !posix.fd_t {
-    const family: c_uint = switch (address) {
-        .ip4_loopback => posix.AF.INET,
-        .ip6_loopback => posix.AF.INET6,
+fn openListener(address: BindAddress, port: u16) !sys.Socket {
+    const family: c_int = switch (address) {
+        .ip4_loopback => sys.AF.INET,
+        .ip6_loopback => sys.AF.INET6,
     };
-    const fd = c.socket(family, posix.SOCK.STREAM | posix.SOCK.CLOEXEC, 0);
-    if (fd < 0) return error.SocketFailed;
-    errdefer _ = c.close(fd);
-    try posix.setsockopt(fd, posix.SOL.SOCKET, posix.SO.REUSEADDR, &std.mem.toBytes(@as(c_int, 1)));
+    const fd = sys.openSocket(family, sys.STREAM, 0, .blocking);
+    if (fd == sys.no_socket) return error.SocketFailed;
+    errdefer sys.close(fd);
+    // On Windows the option lets a second server share the port, and a port in TIME_WAIT is free without it.
+    if (sys.os != .windows) _ = sys.setOption(fd, std.c.SOL.SOCKET, std.c.SO.REUSEADDR, @as(c_int, 1));
     const rc = switch (address) {
         .ip4_loopback => blk: {
-            const sa: posix.sockaddr.in = .{
-                .port = std.mem.nativeToBig(u16, port),
-                .addr = @bitCast([4]u8{ 127, 0, 0, 1 }),
-            };
-            break :blk c.bind(fd, @ptrCast(&sa), @sizeOf(posix.sockaddr.in));
+            const sa = sys.loopback(port);
+            break :blk sys.bind(fd, @ptrCast(&sa), @sizeOf(sys.sockaddr.in));
         },
         .ip6_loopback => blk: {
-            const sa: posix.sockaddr.in6 = .{
+            const sa: sys.sockaddr.in6 = .{
                 .port = std.mem.nativeToBig(u16, port),
                 .flowinfo = 0,
                 .addr = @as([15]u8, @splat(0)) ++ [1]u8{1},
                 .scope_id = 0,
             };
-            break :blk c.bind(fd, @ptrCast(&sa), @sizeOf(posix.sockaddr.in6));
+            break :blk sys.bind(fd, @ptrCast(&sa), @sizeOf(sys.sockaddr.in6));
         },
     };
-    if (rc != 0) return if (posix.errno(rc) == .ADDRINUSE) error.AddressInUse else error.BindFailed;
-    if (c.listen(fd, 64) != 0) return error.ListenFailed;
+    if (rc != 0) return if (sys.lastError() == .address_in_use) error.AddressInUse else error.BindFailed;
+    if (sys.listen(fd, 64) != 0) return error.ListenFailed;
     return fd;
 }
 
 var stopping: std.atomic.Value(bool) = .init(false);
-var listener_fd: std.atomic.Value(posix.fd_t) = .init(-1);
+var listener_fd: std.atomic.Value(sys.Socket) = .init(sys.no_socket);
 
-/// shutdown(2) is async-signal-safe and makes the blocked accept return.
+/// shutdown(2) is async-signal-safe. The loop looks at `stopping` at least every `stop_check_ms`,
+/// because only Linux wakes a waiting poll when the listener is shut down.
 fn onStopSignal(_: posix.SIG) callconv(.c) void {
     stopping.store(true, .release);
-    _ = c.shutdown(listener_fd.load(.acquire), posix.SHUT.RDWR);
+    _ = std.c.shutdown(listener_fd.load(.acquire), std.c.SHUT.RDWR);
+}
+
+/// Windows has no SIGINT or SIGTERM: Ctrl+C ends the process, and SQLite recovers the state from its log.
+fn stopOnSignals() void {
+    if (sys.os == .windows) return;
+    const act: posix.Sigaction = .{
+        .handler = .{ .handler = onStopSignal },
+        .mask = posix.sigemptyset(),
+        .flags = 0,
+    };
+    posix.sigaction(.TERM, &act, null);
+    posix.sigaction(.INT, &act, null);
 }
 
 pub fn serve(gpa: std.mem.Allocator, io: std.Io, cfg: ServerConfig, log: *std.Io.Writer) !u8 {
@@ -361,16 +370,10 @@ pub fn serve(gpa: std.mem.Allocator, io: std.Io, cfg: ServerConfig, log: *std.Io
         try log.flush();
         return 1;
     };
-    defer _ = c.close(fd);
+    defer sys.close(fd);
 
     listener_fd.store(fd, .release);
-    const act: posix.Sigaction = .{
-        .handler = .{ .handler = onStopSignal },
-        .mask = posix.sigemptyset(),
-        .flags = 0,
-    };
-    posix.sigaction(.TERM, &act, null);
-    posix.sigaction(.INT, &act, null);
+    stopOnSignals();
 
     var guard_db_opt = guard.openDefault(gpa, io, cfg.state_dir);
     if (guard_db_opt == null) try log.writeAll("zigxng: warning: state DB unavailable, circuit breaker and cache are off\n");
@@ -384,16 +387,17 @@ pub fn serve(gpa: std.mem.Allocator, io: std.Io, cfg: ServerConfig, log: *std.Io
             pause(io);
             continue;
         }
-        const client = c.accept4(fd, null, null, posix.SOCK.CLOEXEC);
-        if (client < 0) {
+        if (!waitReady(io, fd, sys.POLL.IN, nowMs(io) + stop_check_ms)) continue;
+        const client = sys.accept(fd, .nonblocking);
+        if (client == sys.no_socket) {
             // Out of descriptors or memory: retry once other requests have released some.
-            if (posix.errno(client) != .INTR) pause(io);
+            if (!sys.wouldBlock()) pause(io);
             continue;
         }
         _ = server.active.fetchAdd(1, .acquire);
         const thread = std.Thread.spawn(.{}, Server.serveConnection, .{ &server, client }) catch {
             _ = server.active.fetchSub(1, .release);
-            _ = c.close(client);
+            sys.close(client);
             continue;
         };
         thread.detach();
@@ -519,16 +523,19 @@ test "replies over a socket, including to an oversized head" {
         .{ "HEAD / HTTP/1.1\r\nHost: localhost\r\n\r\n", "HTTP/1.1 200 ", "\r\n\r\n" },
         .{ oversized, "HTTP/1.1 431 ", "16 KiB\"}\n" },
     }) |case| {
-        var pair: [2]posix.fd_t = undefined;
-        try t.expectEqual(@as(c_int, 0), c.socketpair(posix.AF.UNIX, posix.SOCK.STREAM, 0, &pair));
-        defer for (pair) |fd| {
-            _ = c.close(fd);
-        };
-        try t.expectEqual(@as(isize, @intCast(case[0].len)), c.send(pair[0], case[0].ptr, case[0].len, 0));
-        _ = c.shutdown(pair[0], posix.SHUT.WR);
-        try server.handle(pair[1]);
+        const listener = try sys.listenLoopback(1, .blocking);
+        defer sys.close(listener.socket);
+        const client = sys.openSocket(sys.AF.INET, sys.STREAM, 0, .blocking);
+        defer sys.close(client);
+        const address = sys.loopback(listener.port);
+        try t.expectEqual(0, sys.connect(client, @ptrCast(&address), @sizeOf(sys.sockaddr.in)));
+        const accepted = sys.accept(listener.socket, .nonblocking);
+        defer sys.close(accepted);
+        try t.expectEqual(@as(isize, @intCast(case[0].len)), sys.send(client, case[0]));
+        sys.shutdownSend(client);
+        try server.handle(accepted);
         var buf: [1024]u8 = undefined;
-        const n = c.recv(pair[0], &buf, buf.len, 0);
+        const n = sys.recv(client, &buf);
         try t.expect(n > 0);
         const reply = buf[0..@intCast(n)];
         try t.expect(std.mem.startsWith(u8, reply, case[1]));
