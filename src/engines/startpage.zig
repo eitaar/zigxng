@@ -64,7 +64,7 @@ pub fn search(arena: std.mem.Allocator, req: types.SearchRequest, is_japanese: b
         session = .{ .arena = arena, .cookie_header = "" };
     };
 
-    var home = homePage(arena, req, lang_hdr, &session) catch |err| return session.stopped(err);
+    var home = homePage(arena, req, &.{lang_hdr}, &session) catch |err| return session.stopped(err);
     try session.add(home.set_cookies);
     if (std.mem.indexOf(u8, home.body, "anubis_challenge") != null) {
         const passed = solveAnubisAndPass(arena, home.body, session.cookie_header, req, lang_hdr) catch |err| switch (err) {
@@ -72,7 +72,9 @@ pub fn search(arena: std.mem.Allocator, req: types.SearchRequest, is_japanese: b
             else => |stopped| return session.stopped(stopped),
         } orelse return .{ .err = .{ .engine = .startpage, .kind = .blocked, .detail = "Startpage Anubis PoW difficulty too high or rejected", .http_status = home.status, .elapsed_ms = home.elapsed_ms } };
         try session.add(passed);
-        home = homePage(arena, req, lang_hdr, &session) catch |err| return session.stopped(err);
+        // The challenge leads back to the home page.
+        const back_headers = http.link_headers ++ [_][]const u8{ lang_hdr, "Referer: https://www.startpage.com/" };
+        home = homePage(arena, req, &back_headers, &session) catch |err| return session.stopped(err);
         try session.add(home.set_cookies);
     }
 
@@ -83,7 +85,7 @@ pub fn search(arena: std.mem.Allocator, req: types.SearchRequest, is_japanese: b
     return executePostSearch(arena, req, is_japanese, lang_hdr, &session, session.sc_token.?);
 }
 
-fn homePage(arena: std.mem.Allocator, req: types.SearchRequest, lang_hdr: []const u8, session: *const Session) http.Error!http.HttpResponse {
+fn homePage(arena: std.mem.Allocator, req: types.SearchRequest, headers: []const []const u8, session: *const Session) http.Error!http.HttpResponse {
     return http.get(arena, "https://www.startpage.com/", .{
         .timeout_ms = req.timeout_ms,
         .deadline = req.deadline,
@@ -91,7 +93,7 @@ fn homePage(arena: std.mem.Allocator, req: types.SearchRequest, lang_hdr: []cons
         .cookie_header = session.cookies(),
         .impersonate = true,
         .http1_only = true,
-        .headers = &.{lang_hdr},
+        .headers = headers,
     });
 }
 
@@ -120,7 +122,7 @@ fn executePostSearch(
         .{ encoded_q, encoded_sc, with_date, lang_name, lang_name },
     );
 
-    const post_headers = [_][]const u8{
+    const post_headers = http.link_headers ++ [_][]const u8{
         lang_hdr,
         "Origin: https://www.startpage.com",
         "Referer: https://www.startpage.com/",
@@ -213,7 +215,7 @@ fn solveAnubisAndPass(
         "https://www.startpage.com/.within.website/x/cmd/anubis/api/pass-challenge?id={s}&response={s}&nonce={d}&redir=%2F&elapsedTime=1",
         .{ id, hex_digest, nonce },
     );
-    const hdrs = [_][]const u8{
+    const hdrs = http.link_headers ++ [_][]const u8{
         lang_hdr,
         "Referer: https://www.startpage.com/",
     };

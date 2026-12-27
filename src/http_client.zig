@@ -21,6 +21,7 @@ const INFO_REDIRECT_URL: c.Info = 0x100000 + 31;
 const HeaderList = extern struct { data: [*:0]const u8, next: ?*const HeaderList };
 
 // The multi interface runs one transfer and wakes up often enough to notice the deadline.
+// It also owns the open connections and the TLS sessions, so keeping it is what makes a later request reuse them.
 const Multi = opaque {};
 const MultiMsg = extern struct { msg: c_int, handle: ?*c.CURL, data: extern union { whatever: ?*anyopaque, result: c.Code } };
 extern "c" fn curl_multi_init() ?*Multi;
@@ -55,6 +56,10 @@ pub const HttpResponse = struct {
 
 /// Public APIs ask clients to name themselves. Search pages get the User-Agent of Chrome instead.
 pub const api_user_agent = "ZigXNG/" ++ types.version ++ " (self-hosted metasearch)";
+
+/// Chrome's other headers describe an address typed by hand. A request that carries a `Referer` of the same site was
+/// a click there, and must say so.
+pub const link_headers = [_][]const u8{"Sec-Fetch-Site: same-origin"};
 
 pub const FetchOpts = struct {
     timeout_ms: u31 = 12_000,
@@ -225,9 +230,68 @@ fn dupeZ(allocator: std.mem.Allocator, s: []const u8) ![:0]u8 {
     return buf[0..s.len :0];
 }
 
-fn performUntil(handle: *c.CURL, deadline: *const types.Deadline) Error!c.Code {
-    const multi = curl_multi_init() orelse return error.CurlInit;
-    defer _ = curl_multi_cleanup(multi);
+/// Connections that wait for the next request to the same site. A browser asks one site over one connection; opening
+/// a new one for every request is slower and looks like a script.
+const pool = struct {
+    const Entry = struct { key: u64, multi: *Multi };
+
+    var mutex: std.atomic.Mutex = .unlocked;
+    var entries: [16]Entry = undefined;
+    var len: usize = 0;
+
+    /// Held for a few instructions only.
+    fn lock() void {
+        while (!mutex.tryLock()) std.atomic.spinLoopHint();
+    }
+
+    /// Requests that would not look alike to the site never share a connection.
+    fn keyFor(url: []const u8, opts: FetchOpts) u64 {
+        const host_at = if (std.mem.indexOf(u8, url, "://")) |i| i + 3 else 0;
+        const end = std.mem.indexOfAnyPos(u8, url, host_at, "/?#") orelse url.len;
+        var hash: std.hash.Wyhash = .init(0);
+        hash.update(url[0..end]);
+        hash.update(&.{ 0, @intFromBool(opts.http1_only), @intFromBool(opts.impersonate) });
+        hash.update(opts.proxy orelse "");
+        return hash.final();
+    }
+
+    fn take(key: u64) ?*Multi {
+        lock();
+        defer mutex.unlock();
+        var i = len;
+        while (i > 0) {
+            i -= 1;
+            if (entries[i].key == key) return removeAt(i);
+        }
+        return null;
+    }
+
+    fn give(key: u64, multi: *Multi) void {
+        const oldest = blk: {
+            lock();
+            defer mutex.unlock();
+            const evicted = if (len == entries.len) removeAt(0) else null;
+            entries[len] = .{ .key = key, .multi = multi };
+            len += 1;
+            break :blk evicted;
+        };
+        if (oldest) |old| _ = curl_multi_cleanup(old);
+    }
+
+    /// Closes every waiting connection of the site.
+    fn forget(key: u64) void {
+        while (take(key)) |multi| _ = curl_multi_cleanup(multi);
+    }
+
+    fn removeAt(i: usize) *Multi {
+        const multi = entries[i].multi;
+        std.mem.copyForwards(Entry, entries[i .. len - 1], entries[i + 1 .. len]);
+        len -= 1;
+        return multi;
+    }
+};
+
+fn perform(multi: *Multi, handle: *c.CURL, deadline: ?*const types.Deadline) Error!c.Code {
     if (curl_multi_add_handle(multi, handle) != 0) return error.CurlInit;
     defer _ = curl_multi_remove_handle(multi, handle);
 
@@ -235,18 +299,38 @@ fn performUntil(handle: *c.CURL, deadline: *const types.Deadline) Error!c.Code {
     while (true) {
         if (curl_multi_perform(multi, &running) != 0) return error.Network;
         if (running == 0) break;
-        const left = deadline.leftMs();
-        if (left <= 0) return error.Stopped;
-        // Another engine can bring the deadline forward, so look again soon.
-        _ = curl_multi_poll(multi, null, 0, @intCast(@min(left, 25)), null);
+        var wait_ms: i64 = 1_000;
+        if (deadline) |d| {
+            const left = d.leftMs();
+            if (left <= 0) return error.Stopped;
+            // Another engine can bring the deadline forward, so look again soon.
+            wait_ms = @min(left, 25);
+        }
+        _ = curl_multi_poll(multi, null, 0, @intCast(wait_ms), null);
     }
     var queued: c_int = 0;
     const message = curl_multi_info_read(multi, &queued) orelse return error.Network;
     return message.data.result;
 }
 
+/// A site that refused, or asked for proof, gets a new connection next time.
+fn isRefusal(status: c_long) bool {
+    return status == 429 or status == 403 or status == 202;
+}
+
 pub fn get(allocator: std.mem.Allocator, url: []const u8, opts: FetchOpts) Error!HttpResponse {
     if (!isSafePublicUrl(url)) return error.UnsafeUrl;
+    return fetch(allocator, url, opts);
+}
+
+fn fetch(allocator: std.mem.Allocator, url: []const u8, opts: FetchOpts) Error!HttpResponse {
+    const key = pool.keyFor(url, opts);
+    const multi = pool.take(key) orelse curl_multi_init() orelse return error.CurlInit;
+    var reusable = false;
+    defer if (reusable) pool.give(key, multi) else {
+        _ = curl_multi_cleanup(multi);
+    };
+
     const handle = c.curl_easy_init() orelse return error.CurlInit;
     defer c.curl_easy_cleanup(handle);
 
@@ -338,7 +422,7 @@ pub fn get(allocator: std.mem.Allocator, url: []const u8, opts: FetchOpts) Error
     _ = c.curl_easy_setopt(handle, OPT_HEADERFUNCTION, &headerCallback);
     _ = c.curl_easy_setopt(handle, OPT_HEADERDATA, @as(*anyopaque, @ptrCast(&hctx)));
 
-    const code = if (opts.deadline) |deadline| try performUntil(handle, deadline) else c.curl_easy_perform(handle);
+    const code = try perform(multi, handle, opts.deadline);
     if (wctx.oom) return error.OutOfMemory;
     if (wctx.overflow) return error.BodyTooLarge;
     if (code != c.E_OK) {
@@ -348,6 +432,8 @@ pub fn get(allocator: std.mem.Allocator, url: []const u8, opts: FetchOpts) Error
 
     var resp_code: c_long = 0;
     _ = c.curl_easy_getinfo(handle, c.INFO_RESPONSE_CODE, &resp_code);
+    reusable = !isRefusal(resp_code);
+    if (!reusable) pool.forget(key);
 
     var total_us: i64 = 0;
     _ = c.curl_easy_getinfo(handle, c.INFO_TOTAL_TIME_T, &total_us);
@@ -372,4 +458,89 @@ pub fn get(allocator: std.mem.Allocator, url: []const u8, opts: FetchOpts) Error
         .retry_after_sec = hctx.retry_after_sec,
         .set_cookies = try hctx.set_cookies.toOwnedSlice(allocator),
     };
+}
+
+/// Answers on 127.0.0.1 and counts the connections it accepted.
+const TestSite = struct {
+    const linux = std.os.linux;
+
+    fd: i32,
+    port: u16,
+    accepted: usize = 0,
+    /// The request text of the last answer.
+    seen: [4096]u8 = undefined,
+    seen_len: usize = 0,
+
+    fn open() !TestSite {
+        const fd: i32 = @intCast(linux.socket(linux.AF.INET, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0));
+        var address: linux.sockaddr.in = .{ .port = 0, .addr = std.mem.nativeToBig(u32, 0x7f000001) };
+        var len: linux.socklen_t = @sizeOf(linux.sockaddr.in);
+        if (linux.errno(linux.bind(fd, @ptrCast(&address), len)) != .SUCCESS) return error.Bind;
+        if (linux.errno(linux.listen(fd, 8)) != .SUCCESS) return error.Listen;
+        _ = linux.getsockname(fd, @ptrCast(&address), &len);
+        return .{ .fd = fd, .port = std.mem.bigToNative(u16, address.port) };
+    }
+
+    /// Answers `count` requests, one after the other. `/429` is refused.
+    fn serve(self: *TestSite, count: usize) void {
+        var left = count;
+        while (left > 0) {
+            const conn: i32 = @intCast(linux.accept4(self.fd, null, null, linux.SOCK.CLOEXEC));
+            defer _ = linux.close(conn);
+            self.accepted += 1;
+            while (left > 0) {
+                const n = linux.read(conn, &self.seen, self.seen.len);
+                if (linux.errno(n) != .SUCCESS or n == 0) break;
+                self.seen_len = n;
+                const answer = if (std.mem.indexOf(u8, self.seen[0..n], "/429") != null)
+                    "HTTP/1.1 429 Too Many Requests\r\nContent-Length: 2\r\n\r\nno"
+                else
+                    "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
+                _ = linux.write(conn, answer.ptr, answer.len);
+                left -= 1;
+            }
+        }
+    }
+
+    fn get(self: *TestSite, path: []const u8, opts: FetchOpts) !u16 {
+        var buf: [64]u8 = undefined;
+        const url = try std.fmt.bufPrint(&buf, "http://127.0.0.1:{d}{s}", .{ self.port, path });
+        var resp = try fetch(std.testing.allocator, url, opts);
+        defer resp.deinit(std.testing.allocator);
+        return resp.status;
+    }
+};
+
+test "requests to one site share a connection until it refuses" {
+    const t = std.testing;
+    var site: TestSite = try .open();
+    defer _ = TestSite.linux.close(site.fd);
+    const thread = try std.Thread.spawn(.{}, TestSite.serve, .{ &site, 5 });
+
+    var deadline: types.Deadline = .{};
+    try t.expectEqual(200, try site.get("/a", .{}));
+    try t.expectEqual(200, try site.get("/b", .{ .deadline = &deadline, .post_body = "q=zig" }));
+    // Nothing of the POST before it is left behind.
+    try t.expectEqual(200, try site.get("/c", .{}));
+    try t.expect(std.mem.startsWith(u8, site.seen[0..site.seen_len], "GET /c "));
+    try t.expectEqual(1, site.accepted);
+
+    try t.expectEqual(429, try site.get("/429", .{}));
+    try t.expectEqual(1, site.accepted);
+    try t.expectEqual(200, try site.get("/d", .{}));
+    try t.expectEqual(2, site.accepted);
+    thread.join();
+}
+
+test "a header line replaces the one Chrome sends for a typed address" {
+    const t = std.testing;
+    var site: TestSite = try .open();
+    defer _ = TestSite.linux.close(site.fd);
+    const thread = try std.Thread.spawn(.{}, TestSite.serve, .{ &site, 1 });
+    _ = try site.get("/", .{ .http1_only = true, .headers = &(link_headers ++ .{"Referer: https://example.org/"}) });
+    thread.join();
+    const seen = site.seen[0..site.seen_len];
+    try t.expect(std.ascii.findIgnoreCase(seen, "sec-fetch-site: same-origin") != null);
+    try t.expect(std.ascii.findIgnoreCase(seen, "sec-fetch-site: none") == null);
+    try t.expectEqual(1, std.mem.count(u8, seen, "Sec-Fetch-Mode: navigate") + std.mem.count(u8, seen, "sec-fetch-mode: navigate"));
 }
