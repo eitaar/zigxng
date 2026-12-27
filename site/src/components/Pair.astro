@@ -1,0 +1,77 @@
+---
+import Tokens from './Tokens.astro';
+import samples from '../data/samples.json';
+import { copy, type Lang } from '../copy';
+interface Props { lang: Lang; href: string }
+const { lang, href } = Astro.props;
+const t = copy[lang].pair;
+const c = copy[lang];
+const find = 'zigxng search "sqlite write-ahead logging checkpoint" --urls-only';
+const read = 'zrawl auto --stdin --public-only';
+const urls = samples.queries.find((q) => q.query === 'sqlite write-ahead logging checkpoint')!.results.slice(0, 5).map((r) => r.url);
+---
+<section class="pair" id="zrawl">
+  <div class="find">
+    <h2 class="h" set:html={t.h} />
+    <p class="body" set:html={t.p} />
+    <a class="btn" href={href}>{t.button}</a>
+    <ul translate="no">{urls.map((u) => <li>{u.replace('https://', '')}</li>)}</ul>
+    <p class="line"><Tokens code={find} /></p>
+  </div>
+  <span class="pipe" aria-hidden="true"></span>
+  <div class="read">
+    <div class="page" lang="en">
+      <p class="t"><i>#</i> 1. Overview</p>
+      <p>There are advantages and disadvantages to using WAL instead of a rollback journal. Advantages include:</p>
+      <ol><li>WAL is significantly faster in most scenarios.</li><li>WAL provides more concurrency as readers do not block writers and a writer does not block readers. Reading and writing can proceed concurrently.</li><li>Disk I/O operations tends to be more sequential using WAL.</li></ol>
+      <p class="s"><i>##</i> 2.1. Checkpointing</p>
+      <p>Moving the WAL file transactions back into the database is called a “<i>*</i>checkpoint<i>*</i>”.</p>
+    </div>
+    <p class="line"><Tokens code={read} /><button class="copy needs-js" type="button" data-copy={`${find} | ${read}`} data-done={c.copied} data-fail={c.copyFailed}>{c.copyButton}</button></p>
+  </div>
+</section>
+
+<style>
+  .pair { display: grid; grid-template-columns: minmax(0, 1fr) 20px minmax(0, 1fr); padding-bottom: 0; background: var(--sora); overflow: clip; }
+  .find, .read { min-width: 0; display: flex; flex-direction: column; padding-block: var(--s-10) var(--s-8); }
+  .find { padding-left: max(var(--gutter), calc((100vw - var(--max)) / 2)); }
+  .find > :is(.h, .body, .btn) { margin-right: var(--s-8); }
+  .body { margin-top: var(--s-4); }
+  .body :global(code) { font-weight: 600; }
+  .btn { align-self: flex-start; margin-top: var(--s-5); }
+  .pipe { background: linear-gradient(var(--kaki), var(--kaki)) 0 calc(100% - var(--s-8)) / 100% 92px no-repeat var(--ink); }
+  /* URL は帯のまま、縦線に入っていく */
+  .find ul { display: grid; gap: 7px; margin-top: var(--s-8); margin-bottom: var(--s-8); }
+  .find li { height: 36px; line-height: 36px; padding-inline: var(--s-4); background: var(--ink); color: var(--paper); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .find li:nth-child(2) { margin-left: 5cqw; } .find li:nth-child(3) { margin-left: 2.5cqw; } .find li:nth-child(4) { margin-left: 9cqw; } .find li:nth-child(5) { margin-left: 6cqw; }
+  .page ol { display: grid; gap: var(--s-2); padding-left: 1.6em; list-style: decimal; }
+  .page { display: grid; gap: var(--s-4); padding: 0 max(var(--gutter), calc((100vw - var(--max)) / 2)) var(--s-8) var(--s-8); font-size: var(--t-1); line-height: 1.65; }
+  .page .t { font-size: var(--t-5); font-weight: 800; font-stretch: 112%; line-height: 1.2; letter-spacing: -0.01em; text-wrap: balance; }
+  .page .s { font-size: var(--t-3); font-weight: 750; margin-top: var(--s-4); line-height: 1.3; }
+  .page i { font-family: var(--font-mono); font-size: max(.8em, 13px); font-weight: 430; font-stretch: 87.5%; color: color-mix(in srgb, var(--sora-deep) 85%, var(--ink)); }
+  .page b { font-weight: 700; }
+  /* コマンドの | が、画面の縦線になる */
+  .line { margin-top: auto; display: flex; align-items: center; min-height: 92px; background: var(--ink); color: var(--paper); }
+  .line :global(code) { flex: 1; font-size: 1rem; line-height: 1.6; overflow-wrap: anywhere; }
+  .find .line { justify-content: flex-end; text-align: right; padding: var(--s-4) var(--s-5); margin-left: -100cqw; padding-left: 100cqw; }
+  .read .line { padding-left: var(--s-5); padding-right: max(var(--gutter), calc((100vw - var(--max)) / 2)); }
+  .copy { flex: none; min-height: 60px; min-width: 5em; border: 0; background: none; color: inherit; font: 600 1rem/1 var(--font-sans); cursor: pointer; }
+  .copy:hover { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 5px; }
+  .copy:focus-visible { outline-color: var(--paper); outline-offset: -5px; }
+
+  @media (max-width: 960px) {
+    .pair { grid-template-columns: minmax(0, 1fr); }
+    .find { padding: var(--s-9) 0 0 var(--edge); }
+    .find > :is(.h, .body) { margin-right: var(--edge); }
+    .find ul { margin-block: var(--s-6) 0; }
+    .find li { font-size: .875rem; }
+    .find .line { margin-top: 7px; min-height: 0; justify-content: flex-start; text-align: left; margin-left: calc(-1 * var(--edge)); padding: var(--s-4) var(--edge); }
+    .line :global(code) { font-size: .875rem; font-stretch: 75%; }
+    .pipe { width: 20px; height: 92px; margin-left: var(--edge); background: var(--ink); }
+    .read { padding-block: 0; }
+    .read .line { order: -1; min-height: 60px; padding-inline: var(--edge) var(--s-4); }
+    .page { padding: var(--s-6) var(--edge) var(--s-9); font-size: var(--t-0); }
+    .page .t { font-size: var(--t-3); }
+    .page .s { font-size: var(--t-2); }
+  }
+</style>

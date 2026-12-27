@@ -1,0 +1,33 @@
+---
+import wordmark from '../assets/zigxng-wordmark-mono.svg?raw';
+import { copy, type Lang } from '../copy';
+import { site } from '../../site.config.mjs';
+interface Props { lang: Lang; partner: string }
+const { lang, partner } = Astro.props;
+const t = copy[lang];
+const other = lang === 'ja' ? 'en' : 'ja';
+---
+<footer data-ground="ink">
+  <div class="wrap">
+    <div class="mark" set:html={wordmark} />
+    <nav aria-label={t.footer.nav}>
+      <a class="link" href="#ask">{t.nav.ask}</a>
+      <a class="link" href="#rank">{t.nav.rank}</a>
+      <a class="link" href="#fail">{t.nav.fail}</a>
+      <a class="link" href="#use">{t.nav.use}</a>
+      <a class="link" href={site.repo}>GitHub</a>
+      <a class="link" href={partner}>Zrawl</a>
+      <a class="link" href={site.base + (other === 'en' ? 'en/' : '')} lang={other} hreflang={other}>{t.nav.other}</a>
+    </nav>
+    <p class="legal"><span>{t.footer.license}</span><span>{t.footer.fonts}</span><span>{t.pair.credit}</span></p>
+  </div>
+</footer>
+
+<style>
+  footer { padding-block: var(--s-8) var(--s-7); }
+  .mark { color: var(--kaki); }
+  .mark :global(svg) { display: block; width: 100%; height: auto; }
+  nav { display: flex; flex-wrap: wrap; gap: 0 var(--s-6); margin-top: var(--s-6); }
+  .legal { display: flex; flex-wrap: wrap; gap: 0 var(--s-5); margin-top: var(--s-5); color: var(--text-2); font-size: .875rem; line-height: 1.8; }
+  @media (max-width: 960px) { footer { padding-block: var(--s-6) var(--s-7); } nav { gap: 0 var(--s-5); } }
+</style>

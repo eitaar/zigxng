@@ -1,0 +1,38 @@
+---
+import facts from '../data/facts.json';
+import { copy, type Lang } from '../copy';
+import { site } from '../../site.config.mjs';
+interface Props { lang: Lang }
+const { lang } = Astro.props;
+const t = copy[lang].facts;
+type Value = number | null;
+const z = facts.zigxng as { hit5_pct: Value; hit5_questions: Value; median_ms: Value; peak_mib: Value; binary_mib: Value };
+const items = [
+  { value: z.hit5_questions === null ? null : z.hit5_pct, unit: '%', label: t.hit5(z.hit5_questions ?? 0) },
+  { value: z.median_ms, unit: '', label: t.median },
+  { value: z.peak_mib, unit: '', label: t.peak },
+  { value: z.binary_mib, unit: '', label: t.binary },
+].filter((x) => x.value !== null);
+---
+{items.length > 0 && (
+  <section class="sec facts" id="facts">
+    <div class="wrap">
+      <h2 class="h" set:html={t.h} />
+      <dl style={`--n:${items.length}`}>
+        {items.map((x) => <div><dt set:html={x.label} /><dd>{x.value!.toLocaleString('en-US')}{x.unit && <small>{x.unit}</small>}</dd></div>)}
+      </dl>
+      <p class="body note" set:html={t.note(`${site.repo}/blob/main/docs/BENCHMARK.md`)} />
+    </div>
+  </section>
+)}
+
+<style>
+  /* 数の個数に合わせて列と文字の大きさを決める。1 個でも 4 個でも隣と重ならない */
+  dl { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: var(--s-6); margin-top: var(--s-7); }
+  dl > div { display: flex; flex-direction: column-reverse; justify-content: flex-end; gap: var(--s-4); }
+  dd { font-size: min(var(--t-11), (min(100cqw, var(--max) + 2 * var(--gutter)) - 2 * var(--gutter)) / var(--n) / 3.6); font-weight: 850; font-stretch: 112%; line-height: .85; letter-spacing: -0.04em; font-variant-numeric: lining-nums; white-space: nowrap; }
+  dd small { font-size: .5em; letter-spacing: 0; margin-left: .06em; }
+  .note { margin-top: var(--s-7); }
+  dt { max-width: 17em; font-weight: 500; line-height: 1.6; word-break: auto-phrase; }
+  @media (max-width: 960px) { dl { grid-template-columns: minmax(0, 1fr); gap: var(--s-7); } dd { font-size: 4rem; } }
+</style>

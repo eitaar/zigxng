@@ -1,0 +1,8 @@
+---
+import Tokens from './Tokens.astro';
+import { copy, type Lang } from '../copy';
+interface Props { lang: Lang; code: string }
+const { lang, code } = Astro.props;
+const t = copy[lang];
+---
+<div class="cmd"><Tokens code={code} /><button class="copy needs-js" type="button" data-copy={code} data-done={t.copied} data-fail={t.copyFailed}>{t.copyButton}</button></div>

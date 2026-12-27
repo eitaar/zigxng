@@ -1,0 +1,622 @@
+{
+ "$comment": "2026-12-27 に ZigXNG 0.1.0 で zigxng search を 1 回ずつ実行した出力。題名、順位、点数、失敗はそのまま。作り替えない。",
+ "engines": {
+  "yahoo_jp": {
+   "name": "Yahoo! JAPAN",
+   "role": "web"
+  },
+  "brave": {
+   "name": "Brave",
+   "role": "web"
+  },
+  "startpage": {
+   "name": "Startpage",
+   "role": "web"
+  },
+  "doc_catalog": {
+   "name": "公式文書のカタログ",
+   "role": "tech"
+  },
+  "mdn": {
+   "name": "MDN",
+   "role": "tech"
+  },
+  "wikipedia": {
+   "name": "Wikipedia",
+   "role": "ref"
+  },
+  "egov_laws": {
+   "name": "e-Gov 法令検索",
+   "role": "ref"
+  },
+  "openalex": {
+   "name": "OpenAlex",
+   "role": "paper"
+  },
+  "arxiv": {
+   "name": "arXiv",
+   "role": "paper"
+  },
+  "dblp": {
+   "name": "DBLP",
+   "role": "paper"
+  },
+  "europepmc": {
+   "name": "Europe PMC",
+   "role": "paper"
+  }
+ },
+ "queries": [
+  {
+   "query": "sqlite write-ahead logging checkpoint",
+   "results": [
+    {
+     "rank": 1,
+     "title": "Write-Ahead Logging - SQLite",
+     "url": "https://www.sqlite.org/wal.html",
+     "domain": "sqlite.org",
+     "engines": [
+      "yahoo_jp",
+      "doc_catalog",
+      "brave"
+     ],
+     "positions": [
+      1,
+      1,
+      1
+     ],
+     "score": 0.9285714285714285
+    },
+    {
+     "rank": 2,
+     "title": "Write-Ahead logging — Xojo documentation",
+     "url": "https://documentation.xojo.com/topics/databases/supported_engines/sqlite/write-ahead_logging.html",
+     "domain": "documentation.xojo.com",
+     "engines": [
+      "brave",
+      "yahoo_jp"
+     ],
+     "positions": [
+      2,
+      2
+     ],
+     "score": 0.25
+    },
+    {
+     "rank": 3,
+     "title": "Checkpoint a database - SQLite",
+     "url": "https://www.sqlite.org/c3ref/wal_checkpoint.html",
+     "domain": "sqlite.org",
+     "engines": [
+      "yahoo_jp"
+     ],
+     "positions": [
+      3
+     ],
+     "score": 0.2222222222222222
+    },
+    {
+     "rank": 4,
+     "title": "SQLite WAL Mode: Write-Ahead Logging for Concurrency",
+     "url": "https://www.sqlfmt.app/blog/sqlite-wal-mode-concurrency",
+     "domain": "sqlfmt.app",
+     "engines": [
+      "yahoo_jp",
+      "brave"
+     ],
+     "positions": [
+      9,
+      12
+     ],
+     "score": 0.20555555555555555
+    },
+    {
+     "rank": 5,
+     "title": "Write-Ahead Logging",
+     "url": "https://sqlite.p2hp.com/wal.html",
+     "domain": "sqlite.p2hp.com",
+     "engines": [
+      "brave"
+     ],
+     "positions": [
+      4
+     ],
+     "score": 0.2
+    },
+    {
+     "rank": 6,
+     "title": "How does write-ahead logging actually work? - Stack Overflow",
+     "url": "https://stackoverflow.com/questions/79187557/how-does-write-ahead-logging-actually-work",
+     "domain": "stackoverflow.com",
+     "engines": [
+      "yahoo_jp"
+     ],
+     "positions": [
+      7
+     ],
+     "score": 0.15384615384615385
+    },
+    {
+     "rank": 7,
+     "title": "SQLite WAL Mode: How Write-Ahead Logging Works and When to Use It - SQL Docs",
+     "url": "https://sqldocs.org/sqlite-write-ahead-logging/",
+     "domain": "sqldocs.org",
+     "engines": [
+      "brave"
+     ],
+     "positions": [
+      3
+     ],
+     "score": 0.1111111111111111
+    },
+    {
+     "rank": 8,
+     "title": "Transactional write の調査: SQLite wal 編 - toshi_pp's blog",
+     "url": "https://toshipp.hatenablog.com/entry/2018/01/20/201442",
+     "domain": "toshipp.hatenablog.com",
+     "engines": [
+      "yahoo_jp"
+     ],
+     "positions": [
+      3
+     ],
+     "score": 0.10555555555555556
+    },
+    {
+     "rank": 9,
+     "title": "How SQLite WAL Mode Actually Works: The 3 Files, Shared Memory, and Lock-Free Reads - DEV Community",
+     "url": "https://dev.to/syed_anzar/how-sqlite-wal-mode-actually-works-the-3-files-shared-memory-and-lock-free-reads-1j2l",
+     "domain": "dev.to",
+     "engines": [
+      "brave"
+     ],
+     "positions": [
+      5
+     ],
+     "score": 0.09090909090909091
+    },
+    {
+     "rank": 10,
+     "title": "SQLite WAL Mode Explained: Readers, Writers, Checkpoints and Files",
+     "url": "https://search.brave.com/go/v1/ATM71AI57KwlazCV7AFkJZmpFFhJ3552iImZzG-UheA9wGi7nEYQMVkUsKjVoxvDRgEtnuTlByn3SbcysW6V_KU6DS9enCZw44rt4-VWtvXxxAVsmDaW-brAgoKdmlp3gA7iPbj0kLWYzC8MYrJEJPBlKlKzOvSgLuRL5ME0KfQEtcbIUAaaheAHClVFOVrelLEUteb4_Z8-_cMUPMAcpCG3nE_XQYwH98xTCRDH970xOTzxHR4n0WKG9U8vnOM55ath7iJAunx9uU3KDYlcETwG",
+     "domain": "databasesample.com",
+     "engines": [
+      "brave"
+     ],
+     "positions": [
+      6
+     ],
+     "score": 0.08333333333333333
+    }
+   ],
+   "unresponsive": []
+  },
+  {
+   "query": "確定申告 医療費控除",
+   "results": [
+    {
+     "rank": 1,
+     "title": "No.1120 医療費を支払ったとき（医療費控除） - 国税庁",
+     "url": "https://www.nta.go.jp/taxes/shiraberu/taxanswer/shotoku/1120.htm",
+     "domain": "nta.go.jp",
+     "engines": [
+      "yahoo_jp",
+      "doc_catalog"
+     ],
+     "positions": [
+      3,
+      1
+     ],
+     "score": 0.2202380952380952
+    },
+    {
+     "rank": 2,
+     "title": "医療費控除を受ける方へ｜令和8年分 確定申告特集 - 国税庁",
+     "url": "https://www.nta.go.jp/taxes/shiraberu/shinkoku/tokushu/keisubetsu/iryou-koujo.htm",
+     "domain": "nta.go.jp",
+     "engines": [
+      "yahoo_jp"
+     ],
+     "positions": [
+      1
+     ],
+     "score": 0.21428571428571427
+    },
+    {
+     "rank": 3,
+     "title": "医療費控除はいくらから？ 計算方法や確定申告の流れも解説",
+     "url": "https://www.jp-life.japanpost.jp/column/medical/medical-expense-deduction.html",
+     "domain": "jp-life.japanpost.jp",
+     "engines": [
+      "yahoo_jp"
+     ],
+     "positions": [
+      2
+     ],
+     "score": 0.125
+    },
+    {
+     "rank": 4,
+     "title": "医療費控除とは - 国税庁 確定申告書等作成コーナー",
+     "url": "https://www.keisan.nta.go.jp/r7yokuaru/cat2/cat22/cat221/cid182.html",
+     "domain": "keisan.nta.go.jp",
+     "engines": [
+      "yahoo_jp"
+     ],
+     "positions": [
+      7
+     ],
+     "score": 0.11538461538461539
+    },
+    {
+     "rank": 5,
+     "title": "医療費控除 | 健保のしくみ - 経済団体健康保険組合",
+     "url": "https://www.keizaidantaikenpo.or.jp/member/outline/system02.html",
+     "domain": "keizaidantaikenpo.or.jp",
+     "engines": [
+      "yahoo_jp"
+     ],
+     "positions": [
+      4
+     ],
+     "score": 0.1
+    },
+    {
+     "rank": 6,
+     "title": "確定申告の医療費控除とは？申請のやり方や計算方法について ...",
+     "url": "https://www.bk.mufg.jp/column/others/b0063.html",
+     "domain": "bk.mufg.jp",
+     "engines": [
+      "yahoo_jp"
+     ],
+     "positions": [
+      5
+     ],
+     "score": 0.09090909090909091
+    },
+    {
+     "rank": 7,
+     "title": "医療費控除について知りたい｜リスクに備えるための生活設計",
+     "url": "https://www.jili.or.jp/lifeplan/lifesecurity/8445.html",
+     "domain": "jili.or.jp",
+     "engines": [
+      "yahoo_jp"
+     ],
+     "positions": [
+      6
+     ],
+     "score": 0.08333333333333333
+    },
+    {
+     "rank": 8,
+     "title": "確定申告",
+     "url": "https://ja.wikipedia.org/wiki/%E7%A2%BA%E5%AE%9A%E7%94%B3%E5%91%8A",
+     "domain": "ja.wikipedia.org",
+     "engines": [
+      "wikipedia"
+     ],
+     "positions": [
+      1
+     ],
+     "score": 0.03571428571428571
+    },
+    {
+     "rank": 9,
+     "title": "医療費控除",
+     "url": "https://ja.wikipedia.org/wiki/%E5%8C%BB%E7%99%82%E8%B2%BB%E6%8E%A7%E9%99%A4",
+     "domain": "ja.wikipedia.org",
+     "engines": [
+      "wikipedia"
+     ],
+     "positions": [
+      2
+     ],
+     "score": 0.03125
+    }
+   ],
+   "unresponsive": []
+  },
+  {
+   "query": "retrieval augmented generation survey",
+   "results": [
+    {
+     "rank": 1,
+     "title": "Retrieval-Augmented Generation for Large Language Models",
+     "url": "https://arxiv.org/abs/2312.10997",
+     "domain": "arxiv.org",
+     "engines": [
+      "yahoo_jp",
+      "openalex"
+     ],
+     "positions": [
+      1,
+      7
+     ],
+     "score": 0.27197802197802196
+    },
+    {
+     "rank": 2,
+     "title": "Retrieval-Augmented Generation: A Comprehensive Survey of ...",
+     "url": "https://arxiv.org/abs/2506.00054",
+     "domain": "arxiv.org",
+     "engines": [
+      "yahoo_jp"
+     ],
+     "positions": [
+      3
+     ],
+     "score": 0.16666666666666666
+    },
+    {
+     "rank": 3,
+     "title": "Retrieval-Augmented Generation for AI-Generated Content",
+     "url": "https://link.springer.com/article/10.1007/s41019-025-00335-5",
+     "domain": "link.springer.com",
+     "engines": [
+      "yahoo_jp"
+     ],
+     "positions": [
+      2
+     ],
+     "score": 0.125
+    },
+    {
+     "rank": 4,
+     "title": "A Survey on Retrieval-Augmented Text Generation",
+     "url": "https://arxiv.org/abs/2202.01110",
+     "domain": "arxiv.org",
+     "engines": [
+      "openalex"
+     ],
+     "positions": [
+      1
+     ],
+     "score": 0.10714285714285714
+    },
+    {
+     "rank": 5,
+     "title": "A Survey on Multimodal Retrieval-Augmented Generation ...",
+     "url": "https://github.com/llm-lab-org/multimodal-rag-survey",
+     "domain": "github.com",
+     "engines": [
+      "yahoo_jp"
+     ],
+     "positions": [
+      5
+     ],
+     "score": 0.09090909090909091
+    },
+    {
+     "rank": 6,
+     "title": "A Survey on Retrieval-Augmented Text Generation for Large ...",
+     "url": "https://dl.acm.org/doi/10.1145/3805774",
+     "domain": "dl.acm.org",
+     "engines": [
+      "yahoo_jp"
+     ],
+     "positions": [
+      6
+     ],
+     "score": 0.08333333333333333
+    },
+    {
+     "rank": 7,
+     "title": "Agentic Retrieval-Augmented Generation: A Survey on Agentic RAG",
+     "url": "https://arxiv.org/abs/2501.09136",
+     "domain": "arxiv.org",
+     "engines": [
+      "openalex"
+     ],
+     "positions": [
+      4
+     ],
+     "score": 0.07500000000000001
+    },
+    {
+     "rank": 8,
+     "title": "Retrieval-Augmented Generation with Knowledge Graphs",
+     "url": "https://openreview.net/forum?id=ZikTuGY28C",
+     "domain": "openreview.net",
+     "engines": [
+      "yahoo_jp"
+     ],
+     "positions": [
+      8
+     ],
+     "score": 0.07142857142857142
+    },
+    {
+     "rank": 9,
+     "title": "A Survey of Retrieval-Augmented Generation (RAG) for Large ...",
+     "url": "https://www.computer.org/csdl/proceedings-article/ictbai/2025/550900a007/2cQfjND7rOw",
+     "domain": "computer.org",
+     "engines": [
+      "yahoo_jp"
+     ],
+     "positions": [
+      9
+     ],
+     "score": 0.06666666666666667
+    },
+    {
+     "rank": 10,
+     "title": "Graph Retrieval-Augmented Generation: A Survey",
+     "url": "https://doi.org/10.1145/3777378",
+     "domain": "doi.org",
+     "engines": [
+      "openalex"
+     ],
+     "positions": [
+      2
+     ],
+     "score": 0.0625
+    }
+   ],
+   "unresponsive": [
+    {
+     "engine": "arxiv",
+     "kind": "rate_limited"
+    },
+    {
+     "engine": "europepmc",
+     "kind": "timeout"
+    },
+    {
+     "engine": "dblp",
+     "kind": "timeout"
+    }
+   ]
+  },
+  {
+   "query": "css grid layout basics",
+   "results": [
+    {
+     "rank": 1,
+     "title": "A Complete Guide to CSS Grid Layout",
+     "url": "https://css-tricks.com/complete-guide-css-grid-layout/",
+     "domain": "css-tricks.com",
+     "engines": [
+      "yahoo_jp",
+      "brave"
+     ],
+     "positions": [
+      3,
+      4
+     ],
+     "score": 0.6722222222222223
+    },
+    {
+     "rank": 2,
+     "title": "Basic concepts of grid layout - CSS - MDN Web Docs",
+     "url": "https://developer.mozilla.org/en-US/docs/Web/CSS/Guides/Grid_layout/Basic_concepts",
+     "domain": "developer.mozilla.org",
+     "engines": [
+      "yahoo_jp",
+      "mdn",
+      "brave"
+     ],
+     "positions": [
+      1,
+      8,
+      3
+     ],
+     "score": 0.6220238095238095
+    },
+    {
+     "rank": 3,
+     "title": "CSS Grid Layout - W3Schools",
+     "url": "https://www.w3schools.com/css/css_grid.asp",
+     "domain": "w3schools.com",
+     "engines": [
+      "yahoo_jp",
+      "brave"
+     ],
+     "positions": [
+      2,
+      5
+     ],
+     "score": 0.327020202020202
+    },
+    {
+     "rank": 4,
+     "title": "CSS grid layout",
+     "url": "https://developer.mozilla.org/en-US/docs/Learn_web_development/Core/CSS_layout/Grids",
+     "domain": "developer.mozilla.org",
+     "engines": [
+      "mdn",
+      "brave"
+     ],
+     "positions": [
+      1,
+      1
+     ],
+     "score": 0.2678571428571428
+    },
+    {
+     "rank": 5,
+     "title": "Learn CSS Grid in 5 Minutes - Medium",
+     "url": "https://medium.com/free-code-camp/learn-css-grid-in-5-minutes-f582e87b1228",
+     "domain": "medium.com",
+     "engines": [
+      "yahoo_jp"
+     ],
+     "positions": [
+      4
+     ],
+     "score": 0.19090909090909092
+    },
+    {
+     "rank": 6,
+     "title": "CSS Grid Layout Module Level 1 - W3C",
+     "url": "https://www.w3.org/TR/css-grid-1/",
+     "domain": "w3.org",
+     "engines": [
+      "yahoo_jp"
+     ],
+     "positions": [
+      7
+     ],
+     "score": 0.11538461538461539
+    },
+    {
+     "rank": 7,
+     "title": "CSS Grid Intro and Basic Layout Tutorial for Beginners",
+     "url": "https://www.youtube.com/watch?v=EaWj2AWI5Es",
+     "domain": "youtube.com",
+     "engines": [
+      "yahoo_jp"
+     ],
+     "positions": [
+      4
+     ],
+     "score": 0.1
+    },
+    {
+     "rank": 8,
+     "title": "A Beginner's Guide to CSS Grid - freeCodeCamp",
+     "url": "https://www.freecodecamp.org/news/a-beginners-guide-to-css-grid-3889612c4b35/",
+     "domain": "freecodecamp.org",
+     "engines": [
+      "yahoo_jp"
+     ],
+     "positions": [
+      6
+     ],
+     "score": 0.08333333333333333
+    },
+    {
+     "rank": 9,
+     "title": "An Interactive Guide to CSS Grid • Josh W. Comeau",
+     "url": "https://www.joshwcomeau.com/css/interactive-guide-to-grid/",
+     "domain": "joshwcomeau.com",
+     "engines": [
+      "brave"
+     ],
+     "positions": [
+      6
+     ],
+     "score": 0.08333333333333333
+    },
+    {
+     "rank": 10,
+     "title": "Grid | web.dev",
+     "url": "https://web.dev/learn/css/grid",
+     "domain": "web.dev",
+     "engines": [
+      "yahoo_jp"
+     ],
+     "positions": [
+      6
+     ],
+     "score": 0.08333333333333333
+    }
+   ],
+   "unresponsive": [
+    {
+     "engine": "doc_catalog",
+     "kind": "empty"
+    }
+   ]
+  }
+ ]
+}

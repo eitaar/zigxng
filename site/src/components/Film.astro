@@ -1,0 +1,67 @@
+---
+import fs from 'node:fs';
+import { copy, type Lang } from '../copy';
+import { site } from '../../site.config.mjs';
+interface Props { lang: Lang }
+const { lang } = Astro.props;
+const t = copy[lang].film;
+const has = (name: string) => fs.existsSync(`public/film/${name}`);
+const src = (name: string) => `${site.base}film/${name}`;
+const film = `film-${lang}.mp4`;
+const poster = `poster-${lang}.jpg`;
+---
+{has(film) && has(poster) && (
+  <section class="film" id="film" aria-label={t.label}>
+    <video class="full" src={src(film)} poster={src(poster)} width="1920" height="1080" controls playsinline preload="none"></video>
+    <div class="slit needs-js">
+      {has('loop.mp4')
+        ? <video class="loop" src={src('loop.mp4')} poster={src(poster)} width="1920" height="1080" muted loop playsinline preload="none" aria-hidden="true" tabindex="-1"></video>
+        : <img class="loop" src={src(poster)} width="1920" height="1080" alt="" loading="lazy" decoding="async" />}
+      <div class="bar">
+        <button class="btn open" type="button">{t.watch}</button>
+        {has('loop.mp4') && <button class="btn hold" type="button" data-kind="line" data-stop={t.stop} data-play={t.play}>{t.play}</button>}
+      </div>
+    </div>
+  </section>
+)}
+
+<style>
+  /* 動画も帯として置く。横長の切れ目から動いている絵が見え、押すと全体が開く */
+  .film { background: var(--ink); overflow: clip; }
+  .full { display: block; width: 100%; height: auto; max-height: 100svh; aspect-ratio: 16 / 9; background: var(--ink); }
+  :global(.js) .film:not(.on) .full, .film.on .slit { display: none; }
+  .slit { position: relative; height: clamp(168px, 25cqw, 400px); }
+  .loop { display: block; width: 100%; height: 100%; object-fit: cover; }
+  .bar { position: absolute; inset: auto var(--edge) 0; display: flex; gap: 0; }
+  .bar .btn { min-height: 64px; padding-inline: var(--s-6); background: var(--ink); color: var(--paper); box-shadow: none; font-size: var(--t-1); }
+  .bar .hold { min-width: 7em; font-weight: 500; font-size: 1rem; }
+  @media (hover: hover) { .bar .btn:hover { transform: none; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 6px; } }
+  .bar .btn:focus-visible { outline-color: var(--paper); outline-offset: -6px; }
+  @media (max-width: 960px) { .bar .btn { min-height: 52px; padding-inline: var(--s-5); font-size: 1rem; } }
+</style>
+
+<script>
+  const film = document.querySelector<HTMLElement>('.film');
+  if (film) {
+    const full = film.querySelector<HTMLVideoElement>('.full')!;
+    const loop = film.querySelector<HTMLVideoElement>('video.loop');
+    const hold = film.querySelector<HTMLButtonElement>('.hold');
+    let wanted = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let seen = false;
+    const update = () => {
+      if (!loop || !hold) return;
+      hold.textContent = (wanted ? hold.dataset.stop : hold.dataset.play) ?? '';
+      if (wanted && seen && !film.classList.contains('on')) loop.play().catch(() => {});
+      else loop.pause();
+    };
+    hold?.addEventListener('click', () => { wanted = !wanted; update(); });
+    new IntersectionObserver(([entry]) => { seen = entry.isIntersecting; update(); }).observe(film);
+    film.querySelector('.open')!.addEventListener('click', () => {
+      film.classList.add('on');
+      update();
+      full.focus();
+      full.play().catch(() => {}); // 再生を断られても、操作の帯が出ているので押せば始まる
+    });
+    update();
+  }
+</script>

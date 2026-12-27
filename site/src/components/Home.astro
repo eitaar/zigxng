@@ -1,0 +1,73 @@
+---
+import Page from '../layouts/Page.astro';
+import Hero from './Hero.astro';
+import Film from './Film.astro';
+import Ask from './Ask.astro';
+import Rank from './Rank.astro';
+import Fail from './Fail.astro';
+import Pace from './Pace.astro';
+import Use from './Use.astro';
+import Facts from './Facts.astro';
+import Pair from './Pair.astro';
+import Build from './Build.astro';
+import Foot from './Foot.astro';
+import lockup from '../assets/zigxng-lockup-mono.svg?raw';
+import { copy, type Lang } from '../copy';
+import { site } from '../../site.config.mjs';
+
+interface Props { lang: Lang }
+const { lang } = Astro.props;
+const t = copy[lang];
+const other = lang === 'ja' ? 'en' : 'ja';
+const partner = site.partner + (lang === 'en' ? 'en/' : '');
+---
+<Page lang={lang}>
+  <a class="skip" href="#main">{t.skip}</a>
+  <header data-ground="brand">
+    <nav class="nav wrap" aria-label={t.nav.label}>
+      <a class="logo" href={site.base + (lang === 'en' ? 'en/' : '')} set:html={lockup} />
+      <a class="link wide" href="#ask">{t.nav.ask}</a>
+      <a class="link wide" href="#rank">{t.nav.rank}</a>
+      <a class="link wide" href="#fail">{t.nav.fail}</a>
+      <a class="link wide" href="#use">{t.nav.use}</a>
+      <a class="link" href={partner}>Zrawl</a>
+      <a class="link" href={site.base + (other === 'en' ? 'en/' : '')} lang={other} hreflang={other}>{t.nav.other}</a>
+    </nav>
+  </header>
+  <main id="main">
+    <Hero lang={lang} />
+    <Film lang={lang} />
+    <Ask lang={lang} />
+    <Rank lang={lang} />
+    <Fail lang={lang} />
+    <Pace lang={lang} />
+    <Use lang={lang} />
+    <Facts lang={lang} />
+    <Pair lang={lang} href={partner} />
+    <Build lang={lang} />
+  </main>
+  <Foot lang={lang} partner={partner} />
+</Page>
+
+<script>
+  for (const button of document.querySelectorAll<HTMLButtonElement>('[data-copy]')) {
+    const label = button.textContent;
+    let timer: number | undefined;
+    button.setAttribute('aria-live', 'polite');
+    button.addEventListener('click', async () => {
+      const ok = await navigator.clipboard.writeText(button.dataset.copy!).then(() => true, () => false);
+      button.textContent = (ok ? button.dataset.done : button.dataset.fail) ?? '';
+      clearTimeout(timer);
+      timer = window.setTimeout(() => { button.textContent = label; }, 2000);
+    });
+  }
+</script>
+
+<style>
+  .nav { display: flex; align-items: center; gap: var(--s-6); min-height: 72px; }
+  .logo { display: flex; align-items: center; min-height: 44px; margin-right: auto; }
+  .logo :global(svg) { display: block; height: 28px; width: auto; }
+  .link { padding-inline: var(--s-2); margin-inline: calc(-1 * var(--s-2)); white-space: nowrap; }
+  @media (max-width: 960px) { .wide { display: none; } .nav { gap: var(--s-5); } }
+  @media (max-width: 360px) { .nav { gap: var(--s-3); } .logo :global(svg) { height: 24px; } }
+</style>

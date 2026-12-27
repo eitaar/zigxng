@@ -1,0 +1,80 @@
+---
+import routes from '../data/routes.json';
+import { copy, engineName, type Lang } from '../copy';
+
+interface Props { lang: Lang }
+const { lang } = Astro.props;
+const t = copy[lang].ask;
+const { roles } = copy[lang];
+/** 英語のページは、英語のクエリから始める。 */
+const first = lang === 'en' ? 1 : 0;
+const asked = (id: string) => routes.queries.flatMap((q, i) => (q.asks.includes(id) ? [i] : [])).join(' ');
+---
+<section class="ask" id="ask">
+  <div class="text">
+    <h2 class="h" set:html={t.h} />
+    <p class="body" set:html={t.p} />
+    <fieldset>
+      <legend class="sr">{t.legend}</legend>
+      {routes.queries.map((q, i) => (
+        <label><input class="sr" type="radio" name="ask-query" value={i} checked={i === first} /><span translate="no">{q.query}</span><small>{t.kinds[q.kind]}</small></label>
+      ))}
+    </fieldset>
+    {routes.queries.map((q, i) => (
+      <p class="count" data-q={i}><span set:html={t.count(q.asks.length)} /><span class="sr">: {q.asks.map((id) => engineName(id, lang)).join(', ')}</span></p>
+    ))}
+  </div>
+  <div class="rack" aria-hidden="true">
+    {routes.groups.map((g) => (
+      <Fragment>
+        <span class="role">{roles[g.role]}</span>
+        <div class="group" style={`--strip:var(--strip-${g.role})`}>
+          {g.engines.map((id) => <span class="slot" data-for={asked(id)}>{engineName(id, lang)}</span>)}
+        </div>
+      </Fragment>
+    ))}
+  </div>
+</section>
+
+<style>
+  /* 右側は、最初の画面の柿の地がそのまま下りてくる。帯の色の意味も最初の画面と同じ */
+  .ask { overflow: clip; }
+  .ask > div { min-width: 0; }
+  .body { margin-top: var(--s-5); }
+  fieldset { margin-top: var(--s-6); }
+  label { position: relative; display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); min-height: 48px; padding: var(--s-2) var(--s-4); line-height: 1.4; font-weight: 500; cursor: pointer; }
+  label small { flex: none; font-size: 1rem; color: var(--text-2); }
+  label:hover:not(:has(:checked)) span { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 5px; }
+  label:has(:checked) { background: var(--ink); color: var(--paper); font-weight: 650; }
+  label:has(:checked) small { color: var(--muted-ink); font-weight: 430; }
+  label:has(:focus-visible) { outline: 3px solid var(--ink); outline-offset: 3px; z-index: 1; }
+
+  .count { display: none; padding-top: var(--s-6); font-size: var(--t-2); font-weight: 650; line-height: 1.2; }
+  .count :global(b) { font-size: var(--t-11); font-weight: 850; font-stretch: 125%; line-height: .8; letter-spacing: -0.04em; margin-right: .04em; }
+  .ask:has([value="0"]:checked) .count[data-q="0"], .ask:has([value="1"]:checked) .count[data-q="1"], .ask:has([value="2"]:checked) .count[data-q="2"], .ask:has([value="3"]:checked) .count[data-q="3"], .ask:has([value="4"]:checked) .count[data-q="4"] { display: block; }
+
+  /* 23 本。聞く相手だけが色の付いた帯になって右へ出る */
+  .rack { --row: 28px; --slot: 13em; --out: 7em; display: grid; grid-template-columns: 9.5em minmax(0, 1fr); gap: 15px 0; align-content: center; background: var(--kaki); font-weight: 500; line-height: 1.4; }
+  .role { line-height: var(--row); }
+  .group { display: grid; gap: 6px; }
+  .slot { position: relative; z-index: 0; display: flex; align-items: center; height: var(--row); width: 100cqw; padding: 2px var(--s-3) 0; white-space: nowrap; transition: transform var(--d-5) var(--ease-align); }
+  .slot::before { content: ""; position: absolute; inset: 0 auto 0 0; width: var(--slot); box-shadow: inset 0 0 0 1px var(--ink); z-index: -1; }
+  .slot::after { content: ""; position: absolute; inset: 0; background: var(--strip); z-index: -1; opacity: 0; }
+  .ask:has([value="0"]:checked) [data-for~="0"], .ask:has([value="1"]:checked) [data-for~="1"], .ask:has([value="2"]:checked) [data-for~="2"], .ask:has([value="3"]:checked) [data-for~="3"], .ask:has([value="4"]:checked) [data-for~="4"] { transform: translateX(var(--out)); font-weight: 750; }
+  .ask:has([value="0"]:checked) [data-for~="0"]::after, .ask:has([value="1"]:checked) [data-for~="1"]::after, .ask:has([value="2"]:checked) [data-for~="2"]::after, .ask:has([value="3"]:checked) [data-for~="3"]::after, .ask:has([value="4"]:checked) [data-for~="4"]::after { opacity: 1; }
+
+  @media (min-width: 961px) {
+    .ask { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.18fr); min-height: 900px; }
+    .text { display: flex; flex-direction: column; padding: var(--s-9) var(--s-8) var(--s-9) max(var(--gutter), calc((100vw - var(--max)) / 2)); }
+    .h { font-size: clamp(1.6875rem, 3.2cqw, 3.125rem); }
+    .rack { padding: var(--s-6) 0 var(--s-6) var(--s-7); }
+    .count { margin-top: auto; }
+  }
+  @media (max-width: 960px) {
+    .text { padding: var(--s-9) var(--edge) var(--s-7); }
+    .count :global(b) { font-size: var(--t-8); }
+    .rack { --row: 26px; --slot: 10em; --out: clamp(1em, 100cqw - var(--edge) - 20.5em, 5em); grid-template-columns: 8.3em minmax(0, 1fr); padding: var(--s-6) 0 var(--s-7) var(--edge); font-size: .875rem; gap: 13px 0; }
+    .group { gap: 5px; }
+    label { padding-inline: var(--s-3); }
+  }
+</style>

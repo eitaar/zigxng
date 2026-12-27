@@ -1,0 +1,18 @@
+{
+  "$comment": "クエリの種類ごとに最初に聞く検索先。元は ../src/router.zig の plan()。ずれは npm run check が見つける。",
+  "groups": [
+    { "role": "web", "engines": ["yahoo_jp", "startpage", "brave", "ddg", "mwmbl"] },
+    { "role": "news", "engines": ["google_news"] },
+    { "role": "tech", "engines": ["doc_catalog", "mdn", "zenn", "qiita", "stackexchange", "github"] },
+    { "role": "paper", "engines": ["arxiv", "openalex", "europepmc", "dblp"] },
+    { "role": "ref", "engines": ["wikipedia", "egov_laws"] },
+    { "role": "manual", "engines": ["google", "bing", "mojeek", "marginalia", "hackernews"] }
+  ],
+  "queries": [
+    { "kind": "ja", "query": "労働基準法 年次有給休暇", "asks": ["yahoo_jp", "doc_catalog", "egov_laws", "wikipedia"] },
+    { "kind": "en", "query": "sourdough starter feeding schedule", "asks": ["yahoo_jp", "brave", "wikipedia", "doc_catalog"] },
+    { "kind": "tech", "query": "rust cargo build error", "asks": ["yahoo_jp", "brave", "mdn", "doc_catalog"] },
+    { "kind": "paper", "query": "retrieval augmented generation survey", "asks": ["yahoo_jp", "arxiv", "openalex", "europepmc", "dblp"] },
+    { "kind": "site", "query": "site:docs.rs tokio", "asks": ["yahoo_jp", "brave"] }
+  ]
+}

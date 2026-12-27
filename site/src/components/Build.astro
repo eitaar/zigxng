@@ -1,0 +1,55 @@
+---
+import Cmd from './Cmd.astro';
+import { copy, type Lang } from '../copy';
+import { site } from '../../site.config.mjs';
+interface Props { lang: Lang }
+const { lang } = Astro.props;
+const t = copy[lang].build;
+/** リポジトリで動くと確かめた手順だけを書く。 */
+const commands = [
+  `git clone ${site.repo}.git\ncd zigxng`,
+  'scripts/fetch-zig-deps.sh --build-no-idn2',
+  'zig build -Doptimize=ReleaseFast',
+  'zig-out/bin/zigxng search "sqlite write-ahead logging" --format text',
+];
+const doc = (path: string) => `${site.repo}/blob/main/${path}`;
+const docs = [
+  [t.links.readme, lang === 'ja' ? 'README.ja.md' : 'README.md'],
+  [t.links.bench, 'docs/BENCHMARK.md'],
+  [t.links.arch, 'docs/ARCHITECTURE.md'],
+  [t.links.principles, 'docs/PRINCIPLES.md'],
+  [t.links.zrawl, 'docs/ZRAWL_INTEGRATION.md'],
+];
+---
+<section class="build" id="start" data-ground="ink">
+  <div class="wrap">
+    <div class="text">
+      <h2 class="h" set:html={t.h} />
+      <p class="body" set:html={t.p} />
+      <p class="body needs">{t.needs}</p>
+      <h3>{t.docs}</h3>
+      <ul>{docs.map(([label, path]) => <li><a class="link" href={doc(path)}>{label}</a></li>)}</ul>
+    </div>
+    <ol>
+      {commands.map((code, i) => <li><h3>{t.steps[i]}</h3><Cmd lang={lang} code={code} /></li>)}
+    </ol>
+  </div>
+</section>
+
+<style>
+  .build { padding-block: var(--s-10); }
+  .wrap { display: grid; grid-template-columns: var(--split-r); gap: var(--s-8); }
+  .text > .body { margin-top: var(--s-5); }
+  .needs { color: var(--text-2); }
+  h3 { font-size: var(--t-1); font-weight: 700; line-height: 1.5; }
+  .text h3 { margin-top: var(--s-7); }
+  ul { display: flex; flex-wrap: wrap; gap: 0 var(--s-5); margin-top: var(--s-1); }
+  ul .link { color: var(--kaki); }
+  ol { display: grid; gap: var(--s-6); align-content: start; }
+  ol h3 { margin-bottom: var(--s-3); }
+  @media (max-width: 960px) {
+    .build { padding-block: var(--s-9); }
+    .wrap { grid-template-columns: minmax(0, 1fr); gap: var(--s-7); }
+    .text h3 { margin-top: var(--s-6); }
+  }
+</style>
