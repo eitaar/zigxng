@@ -77,13 +77,32 @@ pub fn isRelay(url: []const u8) bool {
     return std.mem.startsWith(u8, url, relay_prefix);
 }
 
-/// Reads where a `/go/v1/...` link leads. Null when Brave does not say.
-pub fn destination(arena: std.mem.Allocator, relay: []const u8, opts: http.FetchOpts) ?[]const u8 {
+pub const Destination = union(enum) {
+    found: []const u8,
+    /// Brave answered, but did not say.
+    unknown,
+    /// Brave wants no more requests.
+    refused: types.EngineFailure,
+    failed,
+};
+
+/// Reads where a `/go/v1/...` link leads.
+pub fn destination(arena: std.mem.Allocator, relay: []const u8, opts: http.FetchOpts) Destination {
+    const headers = http.link_headers ++ [_][]const u8{"Referer: https://search.brave.com/"};
     var local = opts;
     local.follow_redirects = false;
-    const resp = http.get(arena, relay, local) catch return null;
-    if (isWebUrl(resp.redirect_url)) return resp.redirect_url;
-    return if (resp.status == 200) destinationFromPage(arena, resp.body) else null;
+    local.headers = &headers;
+    const resp = http.get(arena, relay, local) catch return .failed;
+    if (resp.status == 429 or resp.status == 403) return .{ .refused = .{
+        .engine = .brave,
+        .kind = if (resp.status == 429) .rate_limited else .blocked,
+        .detail = "refused to say where a link leads",
+        .http_status = resp.status,
+        .retry_after_sec = resp.retry_after_sec,
+    } };
+    if (isWebUrl(resp.redirect_url)) return .{ .found = resp.redirect_url };
+    if (resp.status != 200) return .unknown;
+    return if (destinationFromPage(arena, resp.body)) |url| .{ .found = url } else .unknown;
 }
 
 fn destinationFromPage(arena: std.mem.Allocator, html: []const u8) ?[]const u8 {

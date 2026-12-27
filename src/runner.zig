@@ -422,6 +422,12 @@ pub fn executeSearchWithGuard(
     };
 }
 
+/// Reading where the links of Brave lead: one after the other over one connection, as a person would open them.
+const relay_limit = 8;
+const relay_budget_ms = 1_200;
+const relay_pause_ms = 30;
+const relay_ttl_secs = 24 * 60 * 60;
+
 /// Brave often links to a page of its own. For the results that made it into the answer, this reads where
 /// they lead and corrects `raw_all`. False when nothing changed.
 fn findDestinations(
@@ -433,53 +439,60 @@ fn findDestinations(
     ranked: []const types.RankedResult,
     raw_all: []types.RawResult,
 ) bool {
-    const Lookup = struct {
-        relay: []const u8,
-        arena_owner: std.heap.ArenaAllocator,
-        opts: http.FetchOpts,
-        found: ?[]const u8 = null,
-        thread: ?std.Thread = null,
-
-        fn run(self: *@This()) void {
-            self.found = engines.brave.destination(self.arena_owner.allocator(), self.relay, self.opts);
-        }
-    };
     const now = nowWall(io);
-    if (guard_ptr) |db| if (db.isResting(.brave, now.sec)) return false;
-    var lookups: [8]Lookup = undefined;
+    var unknown: [relay_limit]struct { relay: []const u8, key: ?[]const u8 } = undefined;
     var count: usize = 0;
     var changed = false;
     for (ranked) |result| {
-        if (count == lookups.len) break;
         if (!engines.brave.isRelay(result.url)) continue;
-        if (guard_ptr) |db| if (db.getCachedResults(arena, .brave, result.url, now.sec)) |hit| {
+        const key = destinationKey(arena, raw_all, result.url);
+        if (key) |k| if (guard_ptr) |db| if (db.getCachedResults(arena, .brave, k, now.sec)) |hit| {
             setDestination(raw_all, result.url, hit[0].url);
             changed = true;
             continue;
         };
-        lookups[count] = .{
-            .relay = result.url,
-            .arena_owner = .init(gpa),
-            .opts = .{ .timeout_ms = 900, .proxy = req.proxy },
-        };
+        if (count == unknown.len) continue;
+        unknown[count] = .{ .relay = result.url, .key = key };
         count += 1;
     }
-    for (lookups[0..count]) |*lookup| {
-        lookup.thread = std.Thread.spawn(.{ .stack_size = 512 * 1024 }, Lookup.run, .{lookup}) catch null;
-        if (lookup.thread == null) lookup.run();
-    }
-    for (lookups[0..count]) |*lookup| {
-        if (lookup.thread) |thread| thread.join();
-        defer lookup.arena_owner.deinit();
-        const url = arena.dupe(u8, lookup.found orelse continue) catch continue;
-        setDestination(raw_all, lookup.relay, url);
+    if (guard_ptr) |db| if (db.isResting(.brave, now.sec)) return changed;
+
+    var deadline: types.Deadline = .{};
+    deadline.bringForward(types.Deadline.nowMs() + relay_budget_ms);
+    for (unknown[0..count], 0..) |item, i| {
+        if (i > 0) std.Io.sleep(io, .fromMilliseconds(relay_pause_ms), .awake) catch break;
+        if (deadline.leftMs() <= 0) break;
+        const url = switch (engines.brave.destination(arena, item.relay, .{ .timeout_ms = 900, .deadline = &deadline, .proxy = req.proxy })) {
+            .found => |url| url,
+            .unknown => continue,
+            .failed => break,
+            .refused => |failure| {
+                const at = nowWall(io);
+                if (guard_ptr) |db| db.recordOutcome(.brave, .{ .err = failure }, at.sec, at.ms, failure.retry_after_sec);
+                break;
+            },
+        };
+        setDestination(raw_all, item.relay, url);
         changed = true;
-        if (guard_ptr) |db| {
+        if (item.key) |k| if (guard_ptr) |db| {
             const entry: types.RawResult = .{ .url = url, .title = "", .content = "", .engine = .brave, .position = 1 };
-            db.putCachedResults(gpa, lookup.relay, &.{entry}, now.sec, guard.default_cache_ttl_secs);
-        }
+            db.putCachedResults(gpa, k, &.{entry}, now.sec, relay_ttl_secs);
+        };
     }
     return changed;
+}
+
+/// The same page gets another relay link in every search, but keeps its host and its title. Null when two links of
+/// this answer share both, because then they do not tell the pages apart.
+fn destinationKey(arena: std.mem.Allocator, raw_all: []const types.RawResult, relay: []const u8) ?[]const u8 {
+    const raw = for (raw_all) |raw| {
+        if (std.mem.eql(u8, raw.url, relay)) break raw;
+    } else return null;
+    for (raw_all) |other| {
+        if (engines.brave.isRelay(other.url) and !std.mem.eql(u8, other.url, relay) and
+            std.mem.eql(u8, other.host, raw.host) and std.mem.eql(u8, other.title, raw.title)) return null;
+    }
+    return std.fmt.allocPrint(arena, "brave-destination|{s}|{s}", .{ raw.host, raw.title }) catch null;
 }
 
 fn setDestination(raw_all: []types.RawResult, relay: []const u8, url: []const u8) void {
@@ -488,6 +501,36 @@ fn setDestination(raw_all: []types.RawResult, relay: []const u8, url: []const u8
         raw.url = url;
         raw.host = "";
     }
+}
+
+test "a known destination is used while Brave rests, and look-alikes are not mixed up" {
+    const t = std.testing;
+    var arena_owner: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena_owner.deinit();
+    const arena = arena_owner.allocator();
+    var db = try guard.GuardDb.openInMemory();
+    defer db.close();
+    const now = nowWall(t.io);
+    const link = "https://search.brave.com/go/v1/";
+    const zig: types.RawResult = .{ .url = link ++ "old", .host = "ziglang.org", .title = "Zig", .content = "", .engine = .brave, .position = 1 };
+
+    // Yesterday's search found it behind another link. Since then Brave has refused us.
+    const key = destinationKey(arena, &.{zig}, zig.url).?;
+    db.putCachedResults(t.allocator, key, &.{.{ .url = "https://ziglang.org/", .title = "", .content = "", .engine = .brave, .position = 1 }}, now.sec, 60);
+    db.recordOutcome(.brave, .{ .err = .{ .engine = .brave, .kind = .rate_limited, .detail = "HTTP 429" } }, now.sec, now.ms, 0);
+
+    var raws = [_]types.RawResult{ zig, zig, zig };
+    raws[0].url = link ++ "new";
+    raws[1] = .{ .url = link ++ "a", .host = "example.org", .title = "Home", .content = "", .engine = .brave, .position = 2 };
+    raws[2] = .{ .url = link ++ "b", .host = "example.org", .title = "Home", .content = "", .engine = .brave, .position = 3 };
+    try t.expectEqual(null, destinationKey(arena, &raws, raws[1].url));
+
+    const req: types.SearchRequest = .{ .query = "zig" };
+    var ranked = try rank.rankResults(t.allocator, &raws, req, .en_general);
+    defer ranked.deinit();
+    try t.expect(findDestinations(t.allocator, t.io, &db, arena, req, ranked.items, &raws));
+    try t.expectEqualStrings("https://ziglang.org/", raws[0].url);
+    try t.expectEqualStrings(link ++ "a", raws[1].url);
 }
 
 /// Startpage leads the fallback engines and needs about 1.25 seconds.
