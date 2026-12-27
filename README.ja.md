@@ -32,12 +32,12 @@ ZigXNG は、端末で調べものをする人と AI エージェントのため
 
 Linux x86_64 だけに対応しています。配布用の実行ファイルはまだありません。次のものが要ります。
 
-- `~/.local/bin/zig` に置いた Zig 0.17.1(別の場所なら `ZIG_BIN` で指定)
-- `git`、`curl`、`cmake`、`make`、`cc`、`ninja`、`perl`、`patch`、`unzip`、`bzip2`、`openssl`、`flock`、`nm`
+- Zig 0.17.1(`zig` で呼び出せること)
+- `git`、`curl`、`cmake`、`make`、`cc`、`ninja`、`perl`、`patch`、`unzip`、`bzip2`、`openssl`、`flock`、`nm`、`objcopy`
 
 ```sh
 ./scripts/fetch-zig-deps.sh --build-no-idn2
-./scripts/zig-safe build -Doptimize=ReleaseFast
+zig build -Doptimize=ReleaseFast
 ./zig-out/bin/zigxng search "確定申告 医療費控除" --text
 ```
 

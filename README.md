@@ -32,12 +32,12 @@ The slow answers came after Yahoo! JAPAN had refused a request and was being lef
 
 ZigXNG builds and runs on Linux x86_64 only. There is no prebuilt binary yet. You need:
 
-- Zig 0.17.1 at `~/.local/bin/zig`, or its path in `ZIG_BIN`
-- `git`, `curl`, `cmake`, `make`, `cc`, `ninja`, `perl`, `patch`, `unzip`, `bzip2`, `openssl`, `flock` and `nm`
+- Zig 0.17.1, as `zig` in your `PATH`
+- `git`, `curl`, `cmake`, `make`, `cc`, `ninja`, `perl`, `patch`, `unzip`, `bzip2`, `openssl`, `flock`, `nm` and `objcopy`
 
 ```sh
 ./scripts/fetch-zig-deps.sh --build-no-idn2
-./scripts/zig-safe build -Doptimize=ReleaseFast
+zig build -Doptimize=ReleaseFast
 ./zig-out/bin/zigxng search "sqlite wal checkpoint" --text
 ```
 
