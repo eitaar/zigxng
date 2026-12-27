@@ -1,67 +1,109 @@
 # ZigXNG
 
-ZigXNG は、AI エージェントと開発者のためのセルフホスト型メタ検索エンジンです。Zig 0.17.1 の単一バイナリとして構築し、スクレイピング・本文抽出を担う兄弟ツール **Zrawl** と対になって動く設計です。
+![ZigXNG: One ranking from many search engines](docs/assets/zigxng-readme-en.png)
 
-> **「見つける」は ZigXNG、「読む」は Zrawl。**
+[日本語](README.ja.md)
 
-RustXNG や SearXNG のように 100〜270 個の検索エンジンを薄く並べるのではなく、**実際に検索品質を決める主力エンジン数本＋一次情報ソースに絞り、到達率・鮮度・速度・軽さの 4 軸を極限まで高める**ことを目指します。
+ZigXNG is a metasearch command for people and AI agents who look things up from a terminal. It asks the search engines that suit your question, merges their answers into one ranking, and tells you which engines did not answer. It is one Linux program written in Zig. It needs no server, no account and no API key.
 
-## なぜ ZigXNG を作るのか
+> ZigXNG finds the pages. [Zrawl](https://github.com/iiinno/zrawl) reads them.
 
-- **主力検索エンジンの欠落を解消する**: 既存のセルフホスト型メタ検索は、デフォルト構成で主要 Web 検索エンジンが無効化されており、日本語・地域・最新クエリで結果が極端に薄くなる。
-- **偽成功ゼロを SERP にも徹底する**: ブロック画面・同意画面・DOM 変更による 0 件取得をサイレントに流さず、型付き失敗として検知し、同一クエリ内でフォールバックする。
-- **Zrawl とネイティブに噛み合う**: `--urls-only` の出力をそのまま `zrawl auto --stdin` へ流せる。
-- **BSD-3-Clause・外部依存ゼロ**: GPL/LGPL/AGPL を含めず、glibc 2.17+・SQLite 静的リンクの単一バイナリで配布可能にする。
+- **It puts the primary source first.** A technical question is also asked for the official documentation, and the sites of agencies, standards and projects count for more.
+- **It does not hide failures.** An engine that refused or timed out is listed with a typed reason, such as `blocked` or `timeout`. A failure never looks like zero results.
+- **It does not wait for the slowest engine.** Once enough results are in, the rest are stopped.
+- **It takes care of your address.** Requests are spaced out, also between processes, and an engine that refuses is left alone for a while.
 
-## 使い方
+## Results
+
+Sixty questions that played no part in tuning, asked once on 2026-12-27:
+
+| | ZigXNG | RustXNG 1.0.0 |
+|---|---|---|
+| The right page is first | **47 of 60** | 29 of 60 |
+| The right page is in the top 5 | **55 of 60** | 43 of 60 |
+| Median answer time | **0.90 s** | 1.20 s |
+| Slowest answer | 2.15 s | **1.64 s** |
+| Peak memory | **39 MiB** | 67 MiB |
+| Median excerpt length | 133 characters | **265 characters** |
+
+The slow answers came after Yahoo! JAPAN had refused a request and was being left alone. The method, the other numbers and the misses are in [docs/BENCHMARK.md](docs/BENCHMARK.md) (Japanese).
+
+## Quick start
+
+ZigXNG builds and runs on Linux x86_64 only. There is no prebuilt binary yet. You need:
+
+- Zig 0.17.1 at `~/.local/bin/zig`, or its path in `ZIG_BIN`
+- `git`, `curl`, `cmake`, `make`, `cc`, `ninja`, `perl`, `patch`, `unzip`, `bzip2`, `openssl`, `flock` and `nm`
 
 ```sh
-# 検索結果を JSON で受け取る
-zigxng search "Zig 0.17 std.Io 使い方" --max-results 10
+./scripts/fetch-zig-deps.sh --build-no-idn2
+./scripts/zig-safe build -Doptimize=ReleaseFast
+./zig-out/bin/zigxng search "sqlite wal checkpoint" --text
+```
 
-# 上位ページの本文まで Zrawl で取る
-zigxng search "確定申告 医療費控除 やり方" --max-results 5 --urls-only \
-  | zrawl auto --stdin --public-only --query "控除額の計算"
+The first command builds the pinned C libraries into `~/.cache/zrawl-zig-deps`, which Zrawl uses too. A release binary runs on glibc 2.17 or later. SQLite is compiled in.
 
-# サイトと期間を絞る
+## Examples
+
+```sh
+zigxng search "sqlite wal checkpoint"                          # JSON
+zigxng search "sqlite wal checkpoint" --text                   # for reading
 zigxng search "tokio runtime" --include-domains tokio.rs,docs.rs
-zigxng search "日銀 政策金利" --freshness day
+zigxng search "bank of japan policy rate" --freshness week
 
-# RustXNG の代わりに使う HTTP サーバー(GET /search?q=...&format=json)
-zigxng serve --bind 127.0.0.1 --port 29484
+# Search, then read the pages
+zigxng search "sqlite wal checkpoint" --max-results 4 --urls-only \
+  | zrawl auto --stdin --public-only --query "checkpoint"
 
-# エージェント用の MCP サーバー(検索だけ。本文は zrawl を直接呼ぶ)
-zigxng mcp
-
-# すべての検索先を 1 回ずつ試す
-zigxng check-engines --json
+zigxng serve --port 29484      # GET /search?q=...&format=json on 127.0.0.1
+zigxng mcp                     # tools for AI agents, over standard input and output
+zigxng check-engines           # try every engine once
 ```
 
-終了コードは、結果があれば 0、0 件なら 1、引数の誤りは 2 です。
+The exit code is 0 when there are results, 1 when there are none and 2 for wrong arguments.
 
-## ビルドと配備
+## How a search works
 
-C ライブラリは Zrawl と共用します。先に Zrawl で `./scripts/fetch-zig-deps.sh --build-no-idn2` を実行してください。
+1. **Choose.** The language and the words of the query decide which engines are asked. Every search starts with Yahoo! JAPAN, which has a broad index for English too. Brave, Wikipedia, MDN, Zenn, arXiv, OpenAlex and others join when they suit the question.
+2. **Ask at the same time.** Engines that are still silent 250 ms after a good answer are stopped, but not before 900 ms have passed. If too few results came back, or no engine that searches the whole web answered, Startpage, DuckDuckGo and others are asked next.
+3. **Merge.** The rankings are fused with weighted reciprocal rank fusion. A page that several engines found rises. At most two pages of one site are kept.
 
-```sh
-cd zig-core
-../scripts/zig-safe build test                    # すべてのテスト
-../scripts/zig-safe build -Doptimize=ReleaseFast  # zig-out/bin/zigxng
-cd ..
-scripts/check-shared                              # Zrawl から写したコードのずれを調べる
-scripts/deploy-local                              # zigxng と zrawl を手元のリサーチスタックに置く
-```
+ZigXNG knows 23 engines. Google, Bing, Mojeek, Marginalia and Hacker News are asked only when you name them with `--engines`. The full tables are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), in Japanese.
 
-## ドキュメント構成
+## Options
 
-作業を始める前に、まず [docs/README.md](docs/README.md) から順に読んでください。
+| Option | Effect |
+|---|---|
+| `--format json\|jsonl\|urls\|text` | Output format. `--json`, `--jsonl`, `--urls-only` and `--text` also work |
+| `--max-results N` | How many results to return. The default is 10 |
+| `--max-per-domain N` | How many results of one site to keep. The default is 2, and 0 means no limit |
+| `--max-chars N` | Limit the total length of the snippets |
+| `--freshness day\|week\|month\|year` | Only recent pages. An engine that cannot filter by date is not asked |
+| `--include-domains`, `--exclude-domains` | Comma-separated sites to keep or drop |
+| `--engines LIST` | Ask these engines and wait for all of them |
+| `--lang CODE` | Language of the query, when it is not clear from the text |
+| `--no-docs-query` | Do not ask a second time for the official documentation |
+| `--no-cache` | Do not read the 10-minute cache |
+| `--timeout-ms N`, `--proxy URL`, `--state-dir PATH` | Limit per engine, proxy, and where the state is kept |
+| `--explain` | Add the category and the engines that answered |
 
-- [docs/PRINCIPLES.md](docs/PRINCIPLES.md) — 設計の原則と譲れないルール
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — 検索先の構成・ルーティング・順位付け・キャッシュ・共有コード
-- [docs/ZRAWL_INTEGRATION.md](docs/ZRAWL_INTEGRATION.md) — Zrawl とのパイプ契約と JSONL スキーマ
-- [docs/DECISIONS.md](docs/DECISIONS.md) — 主要な設計判断の記録（ADR）
-- [docs/ROADMAP.md](docs/ROADMAP.md) — 段階的な実装ロードマップと合格指標
+`zigxng serve` answers in the form of SearXNG and RustXNG, so programs written for them can use it by changing the address. If every engine failed, it answers HTTP 503 instead of an empty list.
 
-## ライセンス
+## Known limits
 
-BSD-3-Clause（予定）。GPL / LGPL / AGPL コードを実行ファイルに含めません。
+- **Platform.** Only Linux x86_64 is supported.
+- **It reads the result pages of search engines.** They can change their pages or refuse you at any time. In our tests Yahoo! JAPAN refused after roughly 70 to 90 requests in six or seven minutes, and Brave after about 25 in five. ZigXNG then uses the others and tells you so. Check the terms of each engine before you rely on it.
+- **Snippets are short.** ZigXNG passes on what the engines show, usually about 100 characters. Use Zrawl to read the page.
+- **It leans toward Japanese and English.** Other languages work, but we have not tuned or measured them.
+
+[SECURITY.md](SECURITY.md) describes what ZigXNG protects and how to report a vulnerability.
+
+## Documents
+
+[docs/README.md](docs/README.md) lists the design documents, in Japanese. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to build, test and propose a change.
+
+## License
+
+[BSD 3-Clause](LICENSE). The binary contains no GPL, LGPL or AGPL code. [NOTICE](NOTICE) lists the libraries it links.
+
+ZigXNG is not affiliated with SearXNG, RustXNG, or any of the search engines.

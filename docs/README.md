@@ -10,7 +10,8 @@
 | [ARCHITECTURE.md](ARCHITECTURE.md) | 検索先、ルーティング、順位付け、失敗の種類、SQLite、モジュール | 構成・モジュール設計を変えたとき |
 | [ZRAWL_INTEGRATION.md](ZRAWL_INTEGRATION.md) | `zigxng` と `zrawl` のパイプ契約、JSONL の形、終了コード | インターフェース契約を変えたとき |
 | [DECISIONS.md](DECISIONS.md) | 設計判断の記録（D-001〜） | 重要な判断をしたとき |
-| [ROADMAP.md](ROADMAP.md) | 現在地、次の作業、合格の条件 | 作業を終えたとき、目標を見直したとき |
+| [BENCHMARK.md](BENCHMARK.md) | RustXNG と比べた結果と測り方 | 順位や検索先の選び方を変えたとき |
+| [ROADMAP.md](ROADMAP.md) | 現在地と、次に考えること | 作業を終えたとき、目標を見直したとき |
 | [GOOGLE_ESCALATION.md](GOOGLE_ESCALATION.md) | Chrome を使わない方針と、利用者の IP を守る仕組み | 休止・間隔・キャッシュを変えたとき |
 
 ## 記述ルール

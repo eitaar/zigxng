@@ -1,0 +1,24 @@
+# Changelog
+
+All notable changes to ZigXNG. The reasons for them are in `docs/DECISIONS.md`.
+
+## 0.1.0 (not released yet)
+
+The first version of ZigXNG. The measured results are in `docs/BENCHMARK.md`.
+
+### Search
+- `zigxng search` sends a query to the engines that suit it and merges their results into one ranking. It knows 23 engines, for the web, news, technical sites, papers, laws and Wikipedia.
+- A technical question is asked a second time for the official documentation.
+- `--freshness`, `--include-domains` and `--exclude-domains` limit the results. An engine that cannot honour the time range is not asked.
+- An engine that does not answer is listed with a typed reason, such as `blocked`, `rate_limited` or `timeout`.
+- A search does not wait for slow engines once it has enough results.
+
+### Interfaces
+- Output as JSON, JSONL, URLs only or plain text.
+- `zigxng serve` answers `GET /search?format=json` in the form of SearXNG and RustXNG.
+- `zigxng mcp` offers the search to AI agents.
+- `zigxng check-engines` tries every engine once.
+
+### Care for the engines
+- Requests are spaced out for each engine, and the spacing holds across processes.
+- An engine that refuses is left alone for a while. Results are cached for 10 minutes.

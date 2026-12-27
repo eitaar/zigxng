@@ -1,0 +1,606 @@
+{
+ "A": [
+  {
+   "group": "tech",
+   "query": "postgres CREATE INDEX CONCURRENTLY invalid index",
+   "answer": "postgresql\\.org/docs/[^/]+/(sql-createindex|sql-reindex)"
+  },
+  {
+   "group": "tech",
+   "query": "git rebase --onto example",
+   "answer": "git-scm\\.com/(docs/git-rebase|book/.*Rebasing)"
+  },
+  {
+   "group": "tech",
+   "query": "python subprocess run timeout kill child process",
+   "answer": "docs\\.python\\.org/.*library/subprocess"
+  },
+  {
+   "group": "tech",
+   "query": "systemd timer OnCalendar syntax",
+   "answer": "(freedesktop\\.org/.*systemd\\.time|man7\\.org/.*systemd\\.time|wiki\\.archlinux\\.org/title/Systemd/Timers|man\\.archlinux\\.org/.*systemd\\.time)"
+  },
+  {
+   "group": "tech",
+   "query": "docker compose depends_on condition service_healthy",
+   "answer": "docs\\.docker\\.com/(compose/how-tos/startup-order|compose/startup-order|reference/compose-file/services|compose/compose-file)"
+  },
+  {
+   "group": "tech",
+   "query": "kubernetes pod stuck CrashLoopBackOff debug",
+   "answer": "kubernetes\\.io/(docs/tasks/debug|docs/concepts/workloads/pods/pod-lifecycle)"
+  },
+  {
+   "group": "tech",
+   "query": "rust Pin Unpin explained",
+   "answer": "(doc\\.rust-lang\\.org/(std|core|stable/std|nightly/std)/pin|rust-lang\\.github\\.io/async-book|doc\\.rust-lang\\.org/book/ch17)"
+  },
+  {
+   "group": "tech",
+   "query": "nginx try_files directive",
+   "answer": "nginx\\.org/.*ngx_http_core_module"
+  },
+  {
+   "group": "tech",
+   "query": "sqlite WAL mode concurrency readers writers",
+   "answer": "sqlite\\.org/wal"
+  },
+  {
+   "group": "tech",
+   "query": "typescript satisfies operator",
+   "answer": "typescriptlang\\.org/docs/handbook/release-notes/typescript-4-9"
+  },
+  {
+   "group": "tech",
+   "query": "go context cancellation WithTimeout",
+   "answer": "(pkg\\.go\\.dev/context|go\\.dev/blog/context|go\\.dev/doc/database/cancel)"
+  },
+  {
+   "group": "tech",
+   "query": "react useEffect cleanup function",
+   "answer": "react\\.dev/(reference/react/useEffect|learn/(synchronizing-with-effects|lifecycle))"
+  },
+  {
+   "group": "tech",
+   "query": "css container queries syntax",
+   "answer": "developer\\.mozilla\\.org/.*(container|Containment)"
+  },
+  {
+   "group": "tech",
+   "query": "HTTP 429 Too Many Requests Retry-After RFC",
+   "answer": "(rfc-editor\\.org/rfc/rfc(6585|9110)|datatracker\\.ietf\\.org/doc/.*rfc(6585|9110)|developer\\.mozilla\\.org/.*(429|Retry-After))"
+  },
+  {
+   "group": "tech",
+   "query": "ffmpeg concat files without re-encoding",
+   "answer": "(trac\\.ffmpeg\\.org/wiki/Concatenate|ffmpeg\\.org/(ffmpeg-formats|faq))"
+  },
+  {
+   "group": "tech",
+   "query": "cloudflare workers durable objects alarms",
+   "answer": "developers\\.cloudflare\\.com/durable-objects"
+  },
+  {
+   "group": "tech",
+   "query": "zig comptime language reference",
+   "answer": "(ziglang\\.org/(documentation|learn)|zig\\.guide)"
+  },
+  {
+   "group": "tech",
+   "query": "redis ZRANGEBYSCORE deprecated replacement",
+   "answer": "redis\\.io/.*commands/(zrangebyscore|zrange)"
+  },
+  {
+   "group": "tech",
+   "query": "PostgreSQL 自動バキューム 設定 パラメータ",
+   "answer": "postgresql\\.(jp|org)/(document|docs)/.*(routine-vacuuming|runtime-config-(autovacuum|vacuum)|sql-vacuum)"
+  },
+  {
+   "group": "tech",
+   "query": "Docker ボリューム バインドマウント 違い",
+   "answer": "(docs\\.docker\\.jp|docs\\.docker\\.com/.*(volumes|bind-mounts))"
+  },
+  {
+   "group": "tech",
+   "query": "Git リベース マージ 違い",
+   "answer": "(git-scm\\.com/book/ja/|atlassian\\.com/(ja/)?git/tutorials/merging-vs-rebasing|backlog\\.com/ja/git-tutorial)"
+  },
+  {
+   "group": "tech",
+   "query": "Python 仮想環境 venv 作り方",
+   "answer": "(docs\\.python\\.org/ja/.*venv|python\\.jp/install/.*(venv|virtualenv)|packaging\\.python\\.org/.*virtual)"
+  },
+  {
+   "group": "tech",
+   "query": "TypeScript ユニオン型 使い方",
+   "answer": "(typescriptbook\\.jp/.*union|typescriptlang\\.org/.*(everyday-types|unions|narrowing)|typescript-jp\\.gitbook\\.io/.*union)"
+  },
+  {
+   "group": "tech",
+   "query": "Rust 所有権 借用 ライフタイム",
+   "answer": "(doc\\.rust-jp\\.rs/(book-ja|rust-by-example-ja|the-rust-programming-language-ja|rust-nomicon-ja)|rust-lang\\.org/ja)"
+  },
+  {
+   "group": "tech",
+   "query": "Next.js App Router データ取得 キャッシュ",
+   "answer": "(nextjs\\.org/(docs|learn)|nextjsjp\\.org/docs|ja\\.next-community-docs\\.dev|zenn\\.dev/akfm/books)"
+  },
+  {
+   "group": "tech",
+   "query": "AWS Lambda コールドスタート 対策",
+   "answer": "(docs\\.aws\\.amazon\\.com/.*lambda|aws\\.amazon\\.com/(jp/)?(blogs|lambda|builders-flash))"
+  },
+  {
+   "group": "tech",
+   "query": "GitHub Actions 依存関係 キャッシュ",
+   "answer": "(docs\\.github\\.com/.*actions.*(cach|dependency)|github\\.com/actions/cache)"
+  },
+  {
+   "group": "tech",
+   "query": "systemd サービス 自動起動 ユニットファイル 作成",
+   "answer": "(wiki\\.archlinux\\.(jp|org)/.*[Ss]ystemd|(docs|access)\\.redhat\\.com/.*(systemd|unit)|freedesktop\\.org/.*systemd|ubuntu\\.com/.*systemd)"
+  },
+  {
+   "group": "tech",
+   "query": "Kotlin コルーチン 基本 公式",
+   "answer": "(kotlinlang\\.org/docs/coroutines|developer\\.android\\.com/.*coroutines)"
+  },
+  {
+   "group": "tech",
+   "query": "JavaScript 正規表現 先読み 後読み",
+   "answer": "developer\\.mozilla\\.org/.*Regular_expressions"
+  },
+  {
+   "group": "ja",
+   "query": "年末調整 扶養控除 控除額 令和8年",
+   "answer": "nta\\.go\\.jp"
+  },
+  {
+   "group": "ja",
+   "query": "高額療養費制度 自己負担限度額 計算",
+   "answer": "(mhlw\\.go\\.jp|kyoukaikenpo\\.or\\.jp)"
+  },
+  {
+   "group": "ja",
+   "query": "パスポート 更新 オンライン申請 必要なもの",
+   "answer": "(mofa\\.go\\.jp|myna\\.go\\.jp|digital\\.go\\.jp|gov-online\\.go\\.jp|seikatubunka\\.metro\\.tokyo|pref\\.[a-z]+\\.(lg\\.)?jp)"
+  },
+  {
+   "group": "ja",
+   "query": "運転免許 更新 75歳以上 認知機能検査",
+   "answer": "(npa\\.go\\.jp|keishicho\\.metro\\.tokyo|police\\.pref\\.|pref\\.[a-z]+\\.(lg\\.)?jp/police|gov-online\\.go\\.jp)"
+  },
+  {
+   "group": "ja",
+   "query": "失業保険 自己都合 給付制限 期間",
+   "answer": "(mhlw\\.go\\.jp)"
+  },
+  {
+   "group": "ja",
+   "query": "相続登記 義務化 期限 過料",
+   "answer": "(moj\\.go\\.jp|gov-online\\.go\\.jp)"
+  },
+  {
+   "group": "ja",
+   "query": "ふるさと納税 ワンストップ特例 申請期限",
+   "answer": "(soumu\\.go\\.jp|nta\\.go\\.jp)"
+  },
+  {
+   "group": "ja",
+   "query": "国民年金 学生納付特例 申請",
+   "answer": "(nenkin\\.go\\.jp|gov-online\\.go\\.jp)"
+  },
+  {
+   "group": "ja",
+   "query": "インフルエンザ 出席停止 期間 学校保健安全法",
+   "answer": "(mext\\.go\\.jp|gakkohoken\\.jp|e-gov\\.go\\.jp|mhlw\\.go\\.jp|jpeds\\.or\\.jp|jihs\\.go\\.jp)"
+  },
+  {
+   "group": "ja",
+   "query": "年次有給休暇 付与日数 勤続年数",
+   "answer": "(mhlw\\.go\\.jp|jil\\.go\\.jp|e-gov\\.go\\.jp)"
+  },
+  {
+   "group": "ja",
+   "query": "気象庁 震度階級 解説表",
+   "answer": "jma\\.go\\.jp"
+  },
+  {
+   "group": "ja",
+   "query": "フラット35 金利 今月",
+   "answer": "(flat35\\.com|jhf\\.go\\.jp)"
+  },
+  {
+   "group": "local",
+   "query": "札幌市 プラスチックごみ 分別 出し方",
+   "answer": "city\\.sapporo\\.jp"
+  },
+  {
+   "group": "local",
+   "query": "横浜市 保育所 利用申請 スケジュール",
+   "answer": "city\\.yokohama\\.lg\\.jp"
+  },
+  {
+   "group": "local",
+   "query": "福岡市 住民票 コンビニ交付 手数料",
+   "answer": "city\\.fukuoka\\.lg\\.jp"
+  },
+  {
+   "group": "local",
+   "query": "名古屋市 鶴舞中央図書館 開館時間",
+   "answer": "library\\.city\\.nagoya\\.jp"
+  },
+  {
+   "group": "local",
+   "query": "大阪市 国民健康保険料 減免 申請",
+   "answer": "city\\.osaka\\.lg\\.jp"
+  },
+  {
+   "group": "local",
+   "query": "兼六園 入園料 開園時間",
+   "answer": "(pref\\.ishikawa\\.(lg\\.)?jp|kanazawa-kankoukyoukai\\.or\\.jp|kanazawa-kankoukyoukai|kenrokuen)"
+  },
+  {
+   "group": "local",
+   "query": "世田谷区 粗大ごみ 申し込み 手数料",
+   "answer": "(city\\.setagaya\\.lg\\.jp|setagaya.*sodai|sodai.*setagaya)"
+  },
+  {
+   "group": "local",
+   "query": "京都市バス 地下鉄 1日券 料金",
+   "answer": "city\\.kyoto\\.lg\\.jp"
+  },
+  {
+   "group": "en",
+   "query": "US passport renewal by mail requirements",
+   "answer": "(travel\\.state\\.gov|usa\\.gov)"
+  },
+  {
+   "group": "en",
+   "query": "IRS standard deduction 2026 amount",
+   "answer": "irs\\.gov"
+  },
+  {
+   "group": "en",
+   "query": "what causes aurora borealis",
+   "answer": "(nasa\\.gov|noaa\\.gov|wikipedia\\.org/wiki/Aurora|rmg\\.co\\.uk|esa\\.int|britannica\\.com)"
+  },
+  {
+   "group": "en",
+   "query": "WHO recommended free sugars intake guideline",
+   "answer": "who\\.int"
+  },
+  {
+   "group": "en",
+   "query": "Peace of Westphalia significance sovereignty",
+   "answer": "(wikipedia\\.org/wiki/(Peace_of_Westphalia|Westphalian)|britannica\\.com/.*Westphalia)"
+  },
+  {
+   "group": "paper",
+   "query": "LoRA low-rank adaptation of large language models",
+   "answer": "(arxiv\\.org/.*2106\\.09685|openreview\\.net/.*nZeVKeeFYf9|github\\.com/microsoft/LoRA)"
+  },
+  {
+   "group": "paper",
+   "query": "AlphaFold highly accurate protein structure prediction",
+   "answer": "(s41586-021-03819-2|34265844|PMC8371605)"
+  },
+  {
+   "group": "paper",
+   "query": "in search of an understandable consensus algorithm Raft paper",
+   "answer": "(raft\\.github\\.io|usenix\\.org/.*ongaro|web\\.stanford\\.edu/.*raft)"
+  },
+  {
+   "group": "paper",
+   "query": "direct preference optimization reward model",
+   "answer": "(arxiv\\.org/.*2305\\.18290|openreview\\.net/.*HPuSIXJaa9|papers\\.n(eur)?ips\\.cc.*a85b405ed65c6477a4fe8302b5e06ce7)"
+  },
+  {
+   "group": "paper",
+   "query": "拡散モデル DDPM 論文 denoising diffusion probabilistic models",
+   "answer": "(arxiv\\.org/.*2006\\.11239|proceedings\\.neurips\\.cc.*4c5bcfec8584af0d967f1ab10179ca4b|hojonathanho\\.github\\.io)"
+  }
+ ],
+ "B": [
+  {
+   "group": "tech",
+   "query": "postgres jsonb containment operator GIN index",
+   "answer": "postgresql\\.org/docs/[^/]+/(datatype-json|functions-json|gin|indexes-types)"
+  },
+  {
+   "group": "tech",
+   "query": "git worktree add branch usage",
+   "answer": "git-scm\\.com/docs/git-worktree"
+  },
+  {
+   "group": "tech",
+   "query": "python dataclass field default_factory",
+   "answer": "docs\\.python\\.org/.*library/dataclasses"
+  },
+  {
+   "group": "tech",
+   "query": "journalctl filter logs by unit since time",
+   "answer": "(freedesktop\\.org/.*journalctl|man7\\.org/.*journalctl|wiki\\.archlinux\\.org/title/Systemd/Journal|man\\.archlinux\\.org/.*journalctl)"
+  },
+  {
+   "group": "tech",
+   "query": "dockerfile COPY vs ADD best practices",
+   "answer": "docs\\.docker\\.com/(build/building/best-practices|reference/dockerfile|develop/develop-images)"
+  },
+  {
+   "group": "tech",
+   "query": "kubernetes resource requests and limits cpu throttling",
+   "answer": "kubernetes\\.io/docs/(concepts/configuration/manage-resources-containers|tasks/configure-pod-container/assign-cpu)"
+  },
+  {
+   "group": "tech",
+   "query": "rust Send Sync traits threads",
+   "answer": "doc\\.rust-lang\\.org/(nomicon/send-and-sync|book/ch16|std/marker)"
+  },
+  {
+   "group": "tech",
+   "query": "nginx rate limiting limit_req_zone burst",
+   "answer": "nginx\\.org/.*ngx_http_limit_req_module"
+  },
+  {
+   "group": "tech",
+   "query": "sqlite FTS5 rank bm25",
+   "answer": "sqlite\\.org/fts5"
+  },
+  {
+   "group": "tech",
+   "query": "typescript template literal types",
+   "answer": "typescriptlang\\.org/docs/handbook/.*(template-literal-types|typescript-4-1)"
+  },
+  {
+   "group": "tech",
+   "query": "go sync.WaitGroup example",
+   "answer": "(pkg\\.go\\.dev/sync|gobyexample\\.com/waitgroups|go\\.dev/tour)"
+  },
+  {
+   "group": "tech",
+   "query": "react server components use client directive",
+   "answer": "react\\.dev/reference/(rsc|react)|nextjs\\.org/docs/.*(server|client|use-client)"
+  },
+  {
+   "group": "tech",
+   "query": "css subgrid alignment nested grid",
+   "answer": "(developer\\.mozilla\\.org/.*[Ss]ubgrid|web\\.dev/articles/css-subgrid)"
+  },
+  {
+   "group": "tech",
+   "query": "CORS preflight Access-Control-Max-Age",
+   "answer": "(developer\\.mozilla\\.org/.*(CORS|Access-Control-Max-Age|Preflight)|fetch\\.spec\\.whatwg\\.org)"
+  },
+  {
+   "group": "tech",
+   "query": "curl send json post request header",
+   "answer": "(curl\\.se/docs|everything\\.curl\\.dev)"
+  },
+  {
+   "group": "tech",
+   "query": "terraform state locking S3 backend",
+   "answer": "developer\\.hashicorp\\.com/terraform/language/(backend/s3|state/locking|settings/backends)"
+  },
+  {
+   "group": "tech",
+   "query": "llama.cpp server OpenAI compatible endpoint",
+   "answer": "github\\.com/(ggml-org|ggerganov)/llama\\.cpp"
+  },
+  {
+   "group": "tech",
+   "query": "elasticsearch refresh interval indexing performance",
+   "answer": "elastic\\.co/(guide|docs)"
+  },
+  {
+   "group": "tech",
+   "query": "PostgreSQL パーティショニング 宣言的 使い方",
+   "answer": "postgresql\\.(jp|org)/(document|docs)/.*ddl-partitioning"
+  },
+  {
+   "group": "tech",
+   "query": "Docker Compose 環境変数 .env ファイル",
+   "answer": "(docs\\.docker\\.jp/compose|docs\\.docker\\.com/compose)"
+  },
+  {
+   "group": "tech",
+   "query": "Git コミット 取り消し reset revert",
+   "answer": "(git-scm\\.com/(book/ja|docs)|atlassian\\.com/(ja/)?git/tutorials|backlog\\.com/ja/git-tutorial)"
+  },
+  {
+   "group": "tech",
+   "query": "Python 型ヒント Optional Union 書き方",
+   "answer": "docs\\.python\\.org/.*typing"
+  },
+  {
+   "group": "tech",
+   "query": "TypeScript ジェネリクス 制約 extends",
+   "answer": "(typescriptbook\\.jp/.*generics|typescriptlang\\.org/.*generics)"
+  },
+  {
+   "group": "tech",
+   "query": "Rust エラー処理 Result ? 演算子",
+   "answer": "(doc\\.rust-jp\\.rs/(book-ja|rust-by-example-ja)|doc\\.rust-lang\\.org)"
+  },
+  {
+   "group": "tech",
+   "query": "Vue 3 リアクティビティ ref reactive 違い",
+   "answer": "(ja\\.)?vuejs\\.org/"
+  },
+  {
+   "group": "tech",
+   "query": "AWS S3 バケットポリシー 設定例",
+   "answer": "docs\\.aws\\.amazon\\.com/.*AmazonS3"
+  },
+  {
+   "group": "tech",
+   "query": "GitHub Actions 手動実行 workflow_dispatch",
+   "answer": "docs\\.github\\.com/.*actions"
+  },
+  {
+   "group": "tech",
+   "query": "SSH 公開鍵認証 設定 authorized_keys",
+   "answer": "(wiki\\.archlinux\\.(jp|org)/.*SSH|man\\.openbsd\\.org|(docs|access)\\.redhat\\.com|docs\\.github\\.com|openssh\\.(com|org)|ubuntu\\.com/server)"
+  },
+  {
+   "group": "tech",
+   "query": "Flutter 状態管理 公式 おすすめ",
+   "answer": "docs\\.flutter\\.(dev|cn)|flutter\\.dev"
+  },
+  {
+   "group": "tech",
+   "query": "CSS グリッドレイアウト 基本",
+   "answer": "developer\\.mozilla\\.org/.*[Gg]rid"
+  },
+  {
+   "group": "ja",
+   "query": "医療費控除 対象 確定申告 明細書",
+   "answer": "nta\\.go\\.jp"
+  },
+  {
+   "group": "ja",
+   "query": "マイナ保険証 利用登録 方法",
+   "answer": "(mhlw\\.go\\.jp|myna\\.go\\.jp|digital\\.go\\.jp|gov-online\\.go\\.jp)"
+  },
+  {
+   "group": "ja",
+   "query": "戸籍謄本 広域交付 本籍地以外",
+   "answer": "(moj\\.go\\.jp|gov-online\\.go\\.jp|city\\.[a-z-]+\\.(lg\\.)?jp)"
+  },
+  {
+   "group": "ja",
+   "query": "自動車税 納付期限 スマホ 支払い",
+   "answer": "(tax\\.metro\\.tokyo\\.lg\\.jp|pref\\.[a-z]+\\.(lg\\.)?jp|eltax|soumu\\.go\\.jp)"
+  },
+  {
+   "group": "ja",
+   "query": "介護保険 要介護認定 申請 流れ",
+   "answer": "(mhlw\\.go\\.jp|city\\.[a-z-]+\\.(lg\\.)?jp|wam\\.go\\.jp)"
+  },
+  {
+   "group": "ja",
+   "query": "成年後見制度 申立て 費用",
+   "answer": "(courts\\.go\\.jp|moj\\.go\\.jp|mhlw\\.go\\.jp|houterasu\\.or\\.jp)"
+  },
+  {
+   "group": "ja",
+   "query": "最低賃金 都道府県別 一覧 令和8年度",
+   "answer": "mhlw\\.go\\.jp"
+  },
+  {
+   "group": "ja",
+   "query": "iDeCo 掛金 上限 会社員",
+   "answer": "(ideco-koushiki\\.jp|npfa\\.or\\.jp|mhlw\\.go\\.jp|fsa\\.go\\.jp|jisin)"
+  },
+  {
+   "group": "ja",
+   "query": "著作権 引用 要件 文化庁",
+   "answer": "(bunka\\.go\\.jp|cric\\.or\\.jp)"
+  },
+  {
+   "group": "ja",
+   "query": "育児休業 期間 延長 1歳6か月 条件",
+   "answer": "(mhlw\\.go\\.jp)"
+  },
+  {
+   "group": "ja",
+   "query": "消費生活センター クーリングオフ 期間",
+   "answer": "(kokusen\\.go\\.jp|caa\\.go\\.jp|gov-online\\.go\\.jp|no-trouble)"
+  },
+  {
+   "group": "ja",
+   "query": "日本銀行 政策金利 現在",
+   "answer": "boj\\.or\\.jp"
+  },
+  {
+   "group": "local",
+   "query": "仙台市 粗大ごみ 申し込み 料金",
+   "answer": "(city\\.sendai\\.jp|sendai.*(sodai|gomi)|gomi.*sendai)"
+  },
+  {
+   "group": "local",
+   "query": "神戸市 保育所 入所申込",
+   "answer": "city\\.kobe\\.lg\\.jp"
+  },
+  {
+   "group": "local",
+   "query": "さいたま市 国民健康保険 加入 手続き",
+   "answer": "city\\.saitama\\.lg\\.jp"
+  },
+  {
+   "group": "local",
+   "query": "広島平和記念資料館 開館時間 観覧料",
+   "answer": "(hpmmuseum\\.jp|city\\.hiroshima\\.lg\\.jp)"
+  },
+  {
+   "group": "local",
+   "query": "練馬区 転入届 必要書類 オンライン",
+   "answer": "city\\.nerima\\.tokyo\\.jp"
+  },
+  {
+   "group": "local",
+   "query": "東京都立中央図書館 開館時間 休館日",
+   "answer": "library\\.metro\\.tokyo"
+  },
+  {
+   "group": "local",
+   "query": "川崎市 児童手当 申請 期限",
+   "answer": "city\\.kawasaki\\.jp"
+  },
+  {
+   "group": "local",
+   "query": "那覇市 ゆいレール 1日乗車券",
+   "answer": "yui-rail\\.co\\.jp"
+  },
+  {
+   "group": "en",
+   "query": "UK standard visitor visa requirements",
+   "answer": "gov\\.uk"
+  },
+  {
+   "group": "en",
+   "query": "CDC adult immunization schedule 2026",
+   "answer": "cdc\\.gov"
+  },
+  {
+   "group": "en",
+   "query": "how do black holes form",
+   "answer": "(nasa\\.gov|wikipedia\\.org/wiki/Black_hole|esa\\.int|britannica\\.com|stsci\\.edu)"
+  },
+  {
+   "group": "en",
+   "query": "Paris Agreement 1.5 degree target text",
+   "answer": "(unfccc\\.int|un\\.org|wikipedia\\.org/wiki/Paris_Agreement)"
+  },
+  {
+   "group": "en",
+   "query": "Magna Carta 1215 clauses meaning",
+   "answer": "(bl\\.uk|wikipedia\\.org/wiki/Magna_Carta|britannica\\.com|parliament\\.uk|nationalarchives\\.gov\\.uk|archives\\.gov)"
+  },
+  {
+   "group": "paper",
+   "query": "chain-of-thought prompting elicits reasoning in large language models",
+   "answer": "(arxiv\\.org/.*2201\\.11903|openreview\\.net/.*_VjQlMeSB_J|proceedings\\.neurips\\.cc.*9d5609613524ecf4f15af0f7b31abca4)"
+  },
+  {
+   "group": "paper",
+   "query": "mamba linear-time sequence modeling selective state spaces",
+   "answer": "(arxiv\\.org/.*2312\\.00752|openreview\\.net/.*(AL1fq05o7H|tEYskw1VY2)|github\\.com/state-spaces/mamba)"
+  },
+  {
+   "group": "paper",
+   "query": "programmable dual-RNA-guided DNA endonuclease adaptive bacterial immunity",
+   "answer": "(science\\.1225829|22745249|PMC6286148)"
+  },
+  {
+   "group": "paper",
+   "query": "MapReduce simplified data processing on large clusters",
+   "answer": "(research\\.google|static\\.googleusercontent\\.com|usenix\\.org/.*dean|dl\\.acm\\.org/doi/.*(1327452\\.1327492|1251254)|doi\\.org/10\\.1145/1327452)"
+  },
+  {
+   "group": "paper",
+   "query": "視覚トランスフォーマー ViT 論文 an image is worth 16x16 words",
+   "answer": "(arxiv\\.org/.*2010\\.11929|openreview\\.net/.*YicbFdNTTy|github\\.com/google-research/vision_transformer)"
+  }
+ ]
+}

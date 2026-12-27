@@ -18,7 +18,7 @@ Query (CLI / HTTP / MCP)
   │   ├─ Transport: libcurl-impersonate + Proxy Rotation
   │   ├─ Parser: lexbor 専用 SERP パーサー
   │   ├─ Deadline: 結果がそろったら、遅い検索先を打ち切る
-  │   └─ Fallback: 結果が足りなければ予備の検索先へ
+  │   └─ Fallback: 結果が足りなければ控えの検索先へ
   ▼
 [4. Post-Process Pipeline]      ← 純粋関数（URL正規化 → 加重RRF → ドメイン上限・ノイズ減点）
   │
@@ -49,19 +49,26 @@ Query (CLI / HTTP / MCP)
 
 ## ルーティング
 
-`router.plan` が、クエリの文字とキーワードから分類を決めます。最初の検索先に並列で問い合わせ、順位付けの後に 6 件(`--max-results` がそれより少なければその件数)に届かなければ、予備にも問い合わせます。
+`router.plan` が、クエリの文字とキーワードから分類を決めます。最初の検索先に並列で問い合わせ、次のどちらかなら控えにも問い合わせます。
 
-| 分類 | 最初の検索先 | 予備 |
+- 順位付けの後に 6 件(`--max-results` がそれより少なければその件数)に届かない。
+- Web 全体を探す検索先(Yahoo! JAPAN、Brave、Startpage、DuckDuckGo など)が 1 つも答えなかった。専門の検索先だけで件数がそろっても、Web 全体の検索の代わりにはなりません。
+
+Web 全体を探す最初の検索先がすべて休止中だと分かっているときは、控えにも初めから同時に問い合わせます。
+
+| 分類 | 最初の検索先 | 控え |
 |---|---|---|
 | 日本語の一般 | Yahoo! JAPAN、カタログ、Wikipedia(法令名や条文の語があれば e-Gov も) | Startpage、Brave、DuckDuckGo、Google News、Mwmbl |
-| 英語の一般 | Yahoo! JAPAN、Startpage、Brave、Wikipedia、カタログ | DuckDuckGo、Mwmbl、Google News |
+| 英語の一般 | Yahoo! JAPAN、Brave、Wikipedia、カタログ | Startpage、DuckDuckGo、Mwmbl、Google News |
 | 日本語の技術 | Yahoo! JAPAN、Brave、Zenn、MDN、カタログ | Startpage、DuckDuckGo、Qiita、Stack Exchange、Mwmbl、GitHub |
-| 英語の技術 | Yahoo! JAPAN、Startpage、Brave、MDN、カタログ | DuckDuckGo、Stack Exchange、Mwmbl、GitHub |
+| 英語の技術 | Yahoo! JAPAN、Brave、MDN、カタログ | Startpage、DuckDuckGo、Stack Exchange、Mwmbl、GitHub |
 | 日本語の論文 | Yahoo! JAPAN、arXiv、OpenAlex、Europe PMC | Startpage、Brave、DuckDuckGo、Wikipedia |
-| 英語の論文 | Yahoo! JAPAN、Startpage、arXiv、OpenAlex、Europe PMC、DBLP | Brave、DuckDuckGo、Wikipedia |
-| サイト限定 | Yahoo! JAPAN、Startpage、Brave | DuckDuckGo、Google News、Mwmbl |
+| 英語の論文 | Yahoo! JAPAN、arXiv、OpenAlex、Europe PMC、DBLP | Startpage、Brave、DuckDuckGo、Wikipedia |
+| サイト限定 | Yahoo! JAPAN、Brave | Startpage、DuckDuckGo、Google News、Mwmbl |
 
-技術の質問では、同じ質問に「公式ドキュメント」(英語なら `documentation`)を足したものを、もう 1 本 Yahoo! JAPAN に出します。検索先は解説記事を先に返しやすく、公式の文書が埋もれるためです。期間の指定があるときと、質問に「公式」や `docs` があるときは出しません。
+Startpage は結果の質が高い一方で、計算課題を解くぶん答えが遅くなります。最初に聞いても待ち切れずに打ち切ることが多いので、控えの先頭に置いています。
+
+技術の質問では、同じ質問に「公式ドキュメント」(英語なら `documentation`)を足したものを、もう 1 本 Yahoo! JAPAN に出します。検索先は解説記事を先に返しやすく、公式の文書が埋もれるためです。期間の指定があるときと、質問に「公式」や `docs` があるときは出しません。Yahoo! JAPAN への問い合わせが直近の 5 分で 40 回に達したときも、断られるのを避けるために止めます。`--no-docs-query` を付けると、いつも出しません。
 
 キーワードは単語の単位で比べます。`rust` は「Rustの所有権」に一致しますが、`trust` には一致しません。
 
@@ -69,7 +76,8 @@ Query (CLI / HTTP / MCP)
 
 いちばん遅い検索先に全体を合わせると、応答の時間がその検索先で決まります。`runner.zig` の `Batch` が次のように打ち切ります。
 
-- 6 件(`--max-results` がそれより少なければその件数)がそろったら、250 ミリ秒だけ待って残りを止めます。開始から 900 ミリ秒までは止めません。
+- 6 件(`--max-results` がそれより少なければその件数)がそろったら、250 ミリ秒だけ待って残りを止めます。開始から 900 ミリ秒までは止めません。控えに問い合わせているときは 1,400 ミリ秒まで待ちます。
+- 2 本目の検索の結果は、この件数に数えません。先に返ってきて、本命の検索を止めてしまうためです。
 - 止めた検索先は、`timeout` と「ほかの検索先が答えたので止めた」という説明を付けて報告します。0 件とは区別します。
 - `--engines` で名指しした検索先は、最後まで待ちます。
 
@@ -110,7 +118,7 @@ pub const EngineErrorKind = enum {
 2. **加重 RRF（Weighted Reciprocal Rank Fusion）**
    - 各結果のスコアを次式で計算する。$k = 6$ とする。
      $$\text{score}(d) = \sum_{e \in E(d)} \frac{w_e}{k + \text{rank}_e(d)}$$
-   - $w_e$ は検索先の重み。Web 全体を探す検索先は 1.0、論文とニュースは 0.5、1 つのサイトや小さな索引だけを探す検索先は 0.25 とする。
+   - $w_e$ は検索先の重み。Web 全体を探す検索先は 1.0、論文は 0.5、ニュースと、1 つのサイトや小さな索引だけを探す検索先は 0.25 とする。
    - 複数の検索先が返した URL は点が足され、抜粋もつながる。公式文書を探す 2 本目の結果も、別の一覧として足す。
 3. **サイトの性質による係数**
    - 質問に名前が出ているサイト(`postgresql` を含む質問での `postgresql.org` など)は 2.0 倍。
@@ -134,7 +142,7 @@ Brave の結果には、行き先の URL が `search.brave.com/go/...` の中に
 
 - `query_cache`: 検索先、言語、期間、クエリごとの結果を 10 分間残します。`--no-cache` は読み出しだけを飛ばします。
 - `engine_state`: 最後に問い合わせた時刻、休止の期限、続けて断られた回数。
-- `engine_cookies` とセッションのトークン: 期限付きで残します。
+- `engine_cookies` とセッションのトークン: 期限付きで残します。断られたら捨て、次は新しく取り直します。
 
 休止と間隔の記録は、利用者の IP を守るためのものです。同じ回線で動かす ZigXNG は開発版も配備版も同じ保存先を使います。別の `--state-dir` を使うのは、短い確認だけにします。
 
@@ -147,8 +155,7 @@ src/
   mcp.zig             MCP サーバー(検索だけ)
   router.zig          分類と検索先の選択(純粋関数)
   dates.zig, text.zig 日付と文字列の共通処理(純粋関数)
-
-  runner.zig          並列実行、打ち切り、予備への切り替え
+  runner.zig          並列実行、打ち切り、控えへの切り替え
   rank.zig            URL の正規化、加重 RRF、ドメインの上限(純粋関数)
   output.zig          JSON、JSONL、URL だけ、テキストの出力
   guard.zig           休止、間隔、キャッシュ、Cookie(SQLite)
