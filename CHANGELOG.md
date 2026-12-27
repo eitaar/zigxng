@@ -23,3 +23,5 @@ The first version of ZigXNG. The measured results are in `docs/BENCHMARK.md`.
 ### Care for the engines
 - Requests are spaced out for each engine, and the spacing holds across processes.
 - An engine that refuses is left alone for a while. Results are cached for 10 minutes.
+- Requests to one site share a connection, which is closed when the site refuses.
+- Spacing varies by up to 30% above its minimum. The links of Brave are read one at a time, and where they lead is remembered for 24 hours.
