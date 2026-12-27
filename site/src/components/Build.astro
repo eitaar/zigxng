@@ -5,12 +5,12 @@ import { site } from '../../site.config.mjs';
 interface Props { lang: Lang }
 const { lang } = Astro.props;
 const t = copy[lang].build;
-/** リポジトリで動くと確かめた手順だけを書く。 */
+/** 配布物で動くと確かめた手順だけを書く。 */
+const archive = 'zigxng-v0.1.0-linux-x86_64';
 const commands = [
-  `git clone ${site.repo}.git\ncd zigxng`,
-  'scripts/fetch-zig-deps.sh --build-no-idn2',
-  'zig build -Doptimize=ReleaseFast',
-  'zig-out/bin/zigxng search "sqlite write-ahead logging" --format text',
+  `curl -LO ${site.repo}/releases/download/v0.1.0/${archive}.tar.gz`,
+  `tar xzf ${archive}.tar.gz\ncd ${archive}`,
+  './zigxng search "sqlite write-ahead logging" --format text',
 ];
 const doc = (path: string) => `${site.repo}/blob/main/${path}`;
 const docs = [

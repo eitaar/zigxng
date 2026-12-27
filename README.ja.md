@@ -4,7 +4,7 @@
 
 [English](README.md) · [公式サイト](https://iiinno.github.io/zigxng/) · [動画（31 秒）](https://iiinno.github.io/zigxng/film/film-ja.mp4)
 
-ZigXNG は、端末で調べものをする人と AI エージェントのためのメタ検索コマンドです。質問に合う検索先へ同時に聞き、結果を 1 つの順位にまとめ、答えなかった検索先も知らせます。Zig で書いた Linux の実行ファイル 1 つで動きます。常駐サービスも、登録も、API キーも要りません。
+ZigXNG は、端末で調べものをする人と AI エージェントのためのメタ検索コマンドです。質問に合う検索先へ同時に聞き、結果を 1 つの順位にまとめ、答えなかった検索先も知らせます。Zig で書いた実行ファイルで、Linux、macOS、Windows で動きます。常駐サービスも、登録も、API キーも要りません。
 
 > 見つけるのは ZigXNG、読むのは [Zrawl](https://github.com/iiinno/zrawl)。
 
@@ -30,7 +30,31 @@ ZigXNG は、端末で調べものをする人と AI エージェントのため
 
 ## 使い始める
 
-Linux x86_64 だけに対応しています。配布用の実行ファイルはまだありません。次のものが要ります。
+[リリースのページ](https://github.com/iiinno/zigxng/releases/latest)から、使う OS のファイルを落とします。
+
+| OS | ファイル |
+|---|---|
+| Linux x86_64、glibc 2.17 以降 | `zigxng-v0.1.0-linux-x86_64.tar.gz` |
+| macOS 13 以降、Apple シリコン | `zigxng-v0.1.0-macos-arm64.tar.gz` |
+| macOS 13 以降、Intel | `zigxng-v0.1.0-macos-x86_64.tar.gz` |
+| Windows 10 以降、x86_64 | `zigxng-v0.1.0-windows-x86_64.zip` |
+
+Linux と macOS では、次のように使います。
+
+```sh
+tar xzf zigxng-v0.1.0-linux-x86_64.tar.gz
+./zigxng-v0.1.0-linux-x86_64/zigxng search "確定申告 医療費控除" --text
+```
+
+Windows では zip を展開し、`zigxng.exe` と `libcurl-impersonate.dll` を同じフォルダに置いたまま使います。ファイルのハッシュは、リリースのページの `SHA256SUMS` にあります。
+
+実行ファイルに署名はありません。ブラウザで落としたものを macOS が開かせないときは、`xattr -d com.apple.quarantine zigxng` を実行してください。Windows では、初めて動かすときに確認が出ることがあります。
+
+速さと精度を測ったのは Linux だけです。
+
+### ソースから組む
+
+Linux x86_64 では、次のものが要ります。
 
 - Zig 0.17.1(`zig` で呼び出せること)
 - `git`、`curl`、`cmake`、`make`、`cc`、`ninja`、`perl`、`patch`、`unzip`、`bzip2`、`openssl`、`flock`、`nm`、`objcopy`
@@ -42,6 +66,8 @@ zig build -Doptimize=ReleaseFast
 ```
 
 最初のコマンドは、版を固定した C ライブラリを `~/.cache/zrawl-zig-deps` に作ります。この場所は Zrawl と共用です。リリース版は glibc 2.17 以降で動きます。
+
+macOS と Windows では、`./scripts/fetch-zig-deps.sh` と `zig build -Doptimize=ReleaseFast` で組めます。Zig 0.17.1、`git`、`curl`、`openssl` のほかに、macOS では Xcode のコマンドラインツール、Windows では Git Bash が要ります。
 
 ## 例
 

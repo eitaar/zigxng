@@ -2,7 +2,7 @@
 
 All notable changes to ZigXNG. The reasons for them are in `docs/DECISIONS.md`.
 
-## 0.1.0 (not released yet)
+## 0.1.0 (2026-12-28)
 
 The first version of ZigXNG. The measured results are in `docs/BENCHMARK.md`.
 
@@ -25,3 +25,6 @@ The first version of ZigXNG. The measured results are in `docs/BENCHMARK.md`.
 - An engine that refuses is asked once more as another browser (Chrome, Firefox or Safari). The browser it answers is remembered. When it refuses again, it is left alone for a while. Results are cached for 10 minutes.
 - Requests to one site share a connection, which is closed when the site refuses.
 - Spacing varies by up to 30% above its minimum. The links of Brave and Google that hide the page are read one at a time, and where they lead is remembered for 24 hours.
+
+### Distribution
+- There are binaries for Linux x86_64 (glibc 2.17 or later), macOS 13 or later (Apple silicon and Intel) and Windows x86_64. SQLite is compiled in, and no GPL or LGPL code is linked.

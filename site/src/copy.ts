@@ -8,7 +8,7 @@ const n = facts.zigxng.engines;
 export const copy = {
   ja: {
     title: 'ZigXNG: 手元で動くメタ検索',
-    description: `${n} の検索先から合うものを選んで同時に聞き、結果を 1 つの順位にまとめる Linux 用のコマンド。API キーも登録もいりません。`,
+    description: `${n} の検索先から合うものを選んで同時に聞き、結果を 1 つの順位にまとめるコマンド。API キーも登録もいりません。`,
     skip: '本文へ移動',
     nav: { label: 'メイン', ask: '聞く相手', rank: '順位', fail: '失敗', use: '使い方', other: 'English' },
     start: '使い始める',
@@ -86,10 +86,10 @@ export const copy = {
       credit: '本文の例は SQLite の公式文書（パブリックドメイン）から、途中を省いて引用',
     },
     build: {
-      h: '実行ファイル 1&nbsp;つで動く',
-      p: 'Zig 0.17.1 で書いた、Linux x86_64 用の実行ファイル 1&nbsp;つです。常駐サービスも、登録も、API キーもいりません。配布用の実行ファイルはまだないので、手元でビルドしてください。',
-      needs: '必要なもの: Zig 0.17.1、git、curl、openssl、unzip、cmake、ninja、make、perl、patch、bzip2、C コンパイラ',
-      steps: ['ソースを取る', 'C のライブラリを用意する', 'ビルドする', '探す'],
+      h: '落としてすぐ使える',
+      p: 'Zig で書いた実行ファイルを配っています。常駐サービスも、登録も、API キーもいりません。ここに載せたのは Linux の例です。macOS と Windows の手順は README にあります。',
+      needs: '動く環境: Linux x86_64、macOS 13 以降、Windows 10 以降',
+      steps: ['落とす', '展開する', '探す'],
       docs: 'くわしい文書',
       links: { readme: 'README', bench: '測った結果と測り方', arch: '設計の説明', principles: '設計の原則', zrawl: 'Zrawl とのつなぎ方' },
     },
@@ -98,7 +98,7 @@ export const copy = {
 
   en: {
     title: 'ZigXNG: metasearch on your own machine',
-    description: `A Linux command that picks from ${n} search engines, asks them at once and merges the results into one ranking. No API key, no sign-up.`,
+    description: `A command that picks from ${n} search engines, asks them at once and merges the results into one ranking. No API key, no sign-up.`,
     skip: 'Skip to content',
     nav: { label: 'Main', ask: 'Engines', rank: 'Ranking', fail: 'Failures', use: 'Usage', other: '日本語' },
     start: 'Set it up',
@@ -176,10 +176,10 @@ export const copy = {
       credit: 'Sample text quoted, with cuts, from the SQLite documentation (public domain)',
     },
     build: {
-      h: 'One binary, nothing else to run',
-      p: 'ZigXNG is a single Linux x86_64 binary written in Zig 0.17.1. There is no service to keep running, no account and no API key. There is no prebuilt binary yet, so build it from source.',
-      needs: 'You need: Zig 0.17.1, git, curl, openssl, unzip, cmake, ninja, make, perl, patch, bzip2 and a C compiler',
-      steps: ['Get the source', 'Prepare the C libraries', 'Build', 'Search'],
+      h: 'Download it and run it',
+      p: 'ZigXNG comes as a binary written in Zig. There is no service to keep running, no account and no API key. These are the commands for Linux. The README has the steps for macOS and Windows.',
+      needs: 'Runs on: Linux x86_64, macOS 13 or later, Windows 10 or later',
+      steps: ['Download', 'Unpack', 'Search'],
       docs: 'Documentation',
       links: { readme: 'README', bench: 'Benchmark (Japanese)', arch: 'Architecture (Japanese)', principles: 'Design principles (Japanese)', zrawl: 'Working with Zrawl (Japanese)' },
     },
