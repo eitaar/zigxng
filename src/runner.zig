@@ -54,16 +54,11 @@ fn cloneOutcomeCompact(alloc: std.mem.Allocator, res: types.EngineOutcome, now_s
                     .host = try alloc.dupe(u8, r.host),
                 };
             }
-            const cookies = try alloc.alloc([]const u8, ok.set_cookies.len);
-            for (ok.set_cookies, 0..) |sc, idx| {
-                cookies[idx] = try alloc.dupe(u8, sc);
-            }
-            const tok: ?[]const u8 = if (ok.session_token) |t| try alloc.dupe(u8, t) else null;
             break :blk .{ .ok = .{
                 .results = items,
                 .elapsed_ms = ok.elapsed_ms,
-                .set_cookies = cookies,
-                .session_token = tok,
+                .set_cookies = try dupeStrings(alloc, ok.set_cookies),
+                .session_token = if (ok.session_token) |token| try alloc.dupe(u8, token) else null,
             } };
         },
         .err => |f| .{ .err = .{
@@ -73,8 +68,16 @@ fn cloneOutcomeCompact(alloc: std.mem.Allocator, res: types.EngineOutcome, now_s
             .http_status = f.http_status,
             .elapsed_ms = f.elapsed_ms,
             .retry_after_sec = f.retry_after_sec,
+            .set_cookies = try dupeStrings(alloc, f.set_cookies),
+            .session_token = if (f.session_token) |token| try alloc.dupe(u8, token) else null,
         } },
     };
+}
+
+fn dupeStrings(alloc: std.mem.Allocator, strings: []const []const u8) ![]const []const u8 {
+    const out = try alloc.alloc([]const u8, strings.len);
+    for (strings, out) |string, *copy| copy.* = try alloc.dupe(u8, string);
+    return out;
 }
 
 /// Adds `site:` for the wanted domains, so engines search inside them instead of losing their results to
@@ -191,7 +194,7 @@ const WorkerSlot = struct {
 
     fn run(self: *WorkerSlot) void {
         self.ask();
-        self.batch.answered(self.engine, self.outcome);
+        if (!self.is_docs_query) self.batch.answered(self.engine, self.outcome);
     }
 
     fn ask(self: *WorkerSlot) void {
@@ -286,15 +289,8 @@ const WorkerSlot = struct {
                     .ok => 0,
                 };
                 db.recordOutcome(self.engine, res, t1.sec, t1.ms, retry_after);
+                db.keepSession(self.allocator, self.engine, res, t1.sec);
                 if (res == .ok) {
-                    if (res.ok.set_cookies.len > 0) {
-                        db.updateCookies(self.allocator, self.engine, res.ok.set_cookies, t1.sec, guard.default_cookie_ttl_secs);
-                    }
-                    if (res.ok.session_token) |tok| {
-                        if (tok.len > 0) {
-                            db.putSessionToken(self.engine, tok, t1.sec, guard.default_token_ttl_secs);
-                        }
-                    }
                     if (cache_key) |ck| {
                         db.putCachedResults(self.allocator, ck, res.ok.results, t1.sec, guard.default_cache_ttl_secs);
                     }
@@ -372,15 +368,16 @@ pub fn executeSearchWithGuard(
         primary_count += 1;
     }
 
-    try runTaskBatch(gpa, io, guard_ptr, arena, primary_tasks[0..primary_count], &raw_all, &ok_list, &fail_list);
+    try runTaskBatch(gpa, io, guard_ptr, arena, primary_tasks[0..primary_count], 900, &raw_all, &ok_list, &fail_list);
 
     var rank_out = try rank.rankResults(gpa, raw_all.items, req, rp.category);
     errdefer rank_out.deinit();
 
-    // In-query fallback: trigger when post-dedup/post-domain-cap ranked results fall short
-    // of min(max_results, 6) (avoids serial fallback latency when primary already yielded 6+ strong results).
-    const fallback_threshold = @min(req.max_results, 6);
-    if (rank_out.items.len < fallback_threshold and rp.fallback().len > 0) {
+    // Small sites and indexes can fill the list on their own, but they are no substitute for a search of the whole web.
+    const web_answered = for (ok_list.items) |engine| {
+        if (std.mem.eql(u8, engine.category(), "general")) break true;
+    } else false;
+    if ((!web_answered or rank_out.items.len < @min(req.max_results, 6)) and rp.fallback().len > 0) {
         var fb_tasks: [16]BatchTask = undefined;
         var fb_count: usize = 0;
         for (rp.fallback()) |eng| {
@@ -392,7 +389,7 @@ pub fn executeSearchWithGuard(
             };
             fb_count += 1;
         }
-        try runTaskBatch(gpa, io, guard_ptr, arena, fb_tasks[0..fb_count], &raw_all, &ok_list, &fail_list);
+        try runTaskBatch(gpa, io, guard_ptr, arena, fb_tasks[0..fb_count], 1_600, &raw_all, &ok_list, &fail_list);
         rank_out.deinit();
         rank_out = try rank.rankResults(gpa, raw_all.items, req, rp.category);
     }
@@ -508,6 +505,7 @@ fn runTaskBatch(
     guard_db: ?*guard.GuardDb,
     arena: std.mem.Allocator,
     tasks: []const BatchTask,
+    at_least_ms: i64,
     raw_all: *std.ArrayList(types.RawResult),
     ok_list: *std.ArrayList(types.EngineId),
     fail_list: *std.ArrayList(types.EngineFailure),
@@ -518,7 +516,7 @@ fn runTaskBatch(
     var batch: Batch = .{
         .started_ms = types.Deadline.nowMs(),
         .enough_results = if (first.engines.len > 0) null else @min(first.max_results, 6),
-        .at_least_ms = 900,
+        .at_least_ms = at_least_ms,
     };
     var slots: [24]WorkerSlot = undefined;
     var threads: [24]?std.Thread = @splat(null);

@@ -3,6 +3,7 @@
 const std = @import("std");
 const cli = @import("cli.zig");
 const types = @import("types.zig");
+const router = @import("router.zig");
 const runner = @import("runner.zig");
 const output = @import("output.zig");
 const guard = @import("guard.zig");
@@ -140,8 +141,14 @@ fn runCheckEngines(
         const outcome: types.EngineOutcome = if (skipped_detail) |det|
             .{ .err = .{ .engine = eid, .kind = .cooldown, .detail = det } }
         else blk: {
-            const probe_q = if (eid == .yahoo_jp) "国税庁 医療費控除" else "zig programming language";
-            const is_ja = (eid == .yahoo_jp);
+            const probe_q = switch (eid) {
+                .yahoo_jp => "国税庁 医療費控除",
+                .egov_laws => "著作権法",
+                .zenn, .qiita => "Rust 所有権",
+                .arxiv, .openalex, .europepmc, .dblp => "attention is all you need",
+                else => "zig programming language",
+            };
+            const is_ja = router.containsJapanese(probe_q);
             const res = try engines.runEngine(arena, eid, .{
                 .query = probe_q,
                 .max_results = 15,
@@ -160,9 +167,7 @@ fn runCheckEngines(
                     .ok => 0,
                 };
                 db.recordOutcome(eid, res, now1_sec, now1_ms, retry_after);
-                if (res == .ok and res.ok.set_cookies.len > 0) {
-                    db.updateCookies(gpa, eid, res.ok.set_cookies, now1_sec, guard.default_cookie_ttl_secs);
-                }
+                db.keepSession(gpa, eid, res, now1_sec);
             }
             break :blk res;
         };

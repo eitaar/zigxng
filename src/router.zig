@@ -168,7 +168,8 @@ pub fn plan(req: types.SearchRequest) RoutePlan {
         return rp;
     }
 
-    // yahoo_jp has the broadest index and answers English queries as well, so every search asks it first.
+    // yahoo_jp has the broadest index and answers English queries as well, so every search asks it first. brave has an
+    // index of its own. startpage is good but takes longer than a search waits, so it leads the engines asked next.
     switch (category) {
         .ja_general => {
             rp.setPrimary(if (looksLegalJa(req.query))
@@ -178,26 +179,29 @@ pub fn plan(req: types.SearchRequest) RoutePlan {
             rp.setFallback(&.{ .startpage, .brave, .ddg, .google_news, .mwmbl });
         },
         .en_general => {
-            rp.setPrimary(&.{ .yahoo_jp, .startpage, .brave, .wikipedia, .doc_catalog });
-            rp.setFallback(&.{ .ddg, .mwmbl, .google_news });
+            rp.setPrimary(&.{ .yahoo_jp, .brave, .wikipedia, .doc_catalog });
+            rp.setFallback(&.{ .startpage, .ddg, .mwmbl, .google_news });
         },
-        .tech => if (is_ja) {
-            rp.setPrimary(&.{ .yahoo_jp, .brave, .zenn, .mdn, .doc_catalog });
-            rp.setFallback(&.{ .startpage, .ddg, .qiita, .stackexchange, .mwmbl, .github });
-        } else {
-            rp.setPrimary(&.{ .yahoo_jp, .startpage, .brave, .mdn, .doc_catalog });
-            rp.setFallback(&.{ .ddg, .stackexchange, .mwmbl, .github });
+        .tech => {
+            rp.setPrimary(if (is_ja)
+                &.{ .yahoo_jp, .brave, .zenn, .mdn, .doc_catalog }
+            else
+                &.{ .yahoo_jp, .brave, .mdn, .doc_catalog });
+            rp.setFallback(if (is_ja)
+                &.{ .startpage, .ddg, .qiita, .stackexchange, .mwmbl, .github }
+            else
+                &.{ .startpage, .ddg, .stackexchange, .mwmbl, .github });
         },
-        .academic => if (is_ja) {
-            rp.setPrimary(&.{ .yahoo_jp, .arxiv, .openalex, .europepmc });
+        .academic => {
+            rp.setPrimary(if (is_ja)
+                &.{ .yahoo_jp, .arxiv, .openalex, .europepmc }
+            else
+                &.{ .yahoo_jp, .arxiv, .openalex, .europepmc, .dblp });
             rp.setFallback(&.{ .startpage, .brave, .ddg, .wikipedia });
-        } else {
-            rp.setPrimary(&.{ .yahoo_jp, .startpage, .arxiv, .openalex, .europepmc, .dblp });
-            rp.setFallback(&.{ .brave, .ddg, .wikipedia });
         },
         .domain_scoped => {
-            rp.setPrimary(&.{ .yahoo_jp, .startpage, .brave });
-            rp.setFallback(&.{ .ddg, .google_news, .mwmbl });
+            rp.setPrimary(&.{ .yahoo_jp, .brave });
+            rp.setFallback(&.{ .startpage, .ddg, .google_news, .mwmbl });
         },
     }
     if (req.time_range != .any) rp.requireFreshness();

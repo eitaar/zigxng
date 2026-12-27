@@ -25,85 +25,74 @@ const AnubisPayload = struct {
     rules: AnubisRules = .{},
 };
 
-pub fn search(arena: std.mem.Allocator, req: types.SearchRequest, is_japanese: bool) !types.EngineOutcome {
-    const lang_hdr = if (is_japanese) "Accept-Language: ja,en-US;q=0.8,en;q=0.5" else "Accept-Language: en-US,en;q=0.5";
+const session_ended = "Startpage asked for the challenge again";
 
-    var cookie_hdr: []const u8 = req.cookie_header orelse "";
-    var collected_cookies: std.ArrayList([]const u8) = .empty;
+/// What this search has received so far. It is kept even when the search is stopped halfway: a cold start takes
+/// longer than a search waits, so without this every search would start from nothing.
+const Session = struct {
+    arena: std.mem.Allocator,
+    cookie_header: []const u8,
+    set_cookies: std.ArrayList([]const u8) = .empty,
+    sc_token: ?[]const u8 = null,
 
-    // Fast path: when we already have a cached `sc` session token (and `spchal-auth` cookie),
-    // skip `GET /` and jump directly to `POST /sp/search` (~1.3s instead of ~4.1s).
-    if (req.session_token) |cached_sc| {
-        if (cached_sc.len > 0) {
-            if (try tryPostSearch(arena, req, is_japanese, lang_hdr, cookie_hdr, cached_sc, &collected_cookies)) |ok_outcome| {
-                return ok_outcome;
-            }
-        }
+    fn add(self: *Session, set_cookies: []const []const u8) !void {
+        if (set_cookies.len == 0) return;
+        try self.set_cookies.appendSlice(self.arena, set_cookies);
+        self.cookie_header = try guard.mergeSetCookies(self.arena, self.cookie_header, set_cookies);
     }
 
-    // Step 1 (cold / fallback): Pre-flight GET homepage on HTTP/1.1 to obtain `sc` token
-    // (solving Anubis SHA-256 PoW <= difficulty 4 in pure Zig when challenged).
-    const pre_headers = [_][]const u8{lang_hdr};
-    var home_resp = http.get(arena, "https://www.startpage.com/", .{
+    fn stopped(self: *const Session, err: http.Error) types.EngineOutcome {
+        var outcome = common.mapHttpError(.startpage, err);
+        outcome.err.set_cookies = self.set_cookies.items;
+        outcome.err.session_token = self.sc_token;
+        return outcome;
+    }
+
+    fn cookies(self: *const Session) ?[]const u8 {
+        return if (self.cookie_header.len > 0) self.cookie_header else null;
+    }
+};
+
+pub fn search(arena: std.mem.Allocator, req: types.SearchRequest, is_japanese: bool) !types.EngineOutcome {
+    const lang_hdr = if (is_japanese) "Accept-Language: ja,en-US;q=0.8,en;q=0.5" else "Accept-Language: en-US,en;q=0.5";
+    var session: Session = .{ .arena = arena, .cookie_header = req.cookie_header orelse "" };
+
+    // Warm start: with the token of the last search, the results are one request away.
+    if (req.session_token) |sc_token| if (sc_token.len > 0) {
+        const outcome = try executePostSearch(arena, req, is_japanese, lang_hdr, &session, sc_token);
+        if (outcome != .err or outcome.err.detail.ptr != session_ended.ptr) return outcome;
+        session = .{ .arena = arena, .cookie_header = "" };
+    };
+
+    var home = homePage(arena, req, lang_hdr, &session) catch |err| return session.stopped(err);
+    try session.add(home.set_cookies);
+    if (std.mem.indexOf(u8, home.body, "anubis_challenge") != null) {
+        const passed = solveAnubisAndPass(arena, home.body, session.cookie_header, req, lang_hdr) catch |err| switch (err) {
+            error.OutOfMemory => |oom| return oom,
+            else => |stopped| return session.stopped(stopped),
+        } orelse return .{ .err = .{ .engine = .startpage, .kind = .blocked, .detail = "Startpage Anubis PoW difficulty too high or rejected", .http_status = home.status, .elapsed_ms = home.elapsed_ms } };
+        try session.add(passed);
+        home = homePage(arena, req, lang_hdr, &session) catch |err| return session.stopped(err);
+        try session.add(home.set_cookies);
+    }
+
+    session.sc_token = extractScToken(arena, home.body) orelse {
+        return .{ .err = .{ .engine = .startpage, .kind = .blocked, .detail = "Startpage missing sc form token (captcha/bot wall)", .http_status = home.status, .elapsed_ms = home.elapsed_ms } };
+    };
+    // The `preferences` cookie is not sent: Startpage answers it with 403 or an empty page.
+    return executePostSearch(arena, req, is_japanese, lang_hdr, &session, session.sc_token.?);
+}
+
+fn homePage(arena: std.mem.Allocator, req: types.SearchRequest, lang_hdr: []const u8, session: *const Session) http.Error!http.HttpResponse {
+    return http.get(arena, "https://www.startpage.com/", .{
         .timeout_ms = req.timeout_ms,
         .deadline = req.deadline,
         .proxy = req.proxy,
-        .cookie_header = if (cookie_hdr.len > 0) cookie_hdr else null,
+        .cookie_header = session.cookies(),
         .impersonate = true,
         .http1_only = true,
-        .headers = &pre_headers,
-    }) catch |err| return common.mapHttpError(.startpage, err);
-
-    if (home_resp.set_cookies.len > 0) {
-        for (home_resp.set_cookies) |sc| try collected_cookies.append(arena, sc);
-        cookie_hdr = try guard.mergeSetCookies(arena, cookie_hdr, home_resp.set_cookies);
-    }
-
-    if (std.mem.indexOf(u8, home_resp.body, "anubis_challenge") != null) {
-        if (try solveAnubisAndPass(arena, home_resp.body, cookie_hdr, req, lang_hdr)) |pass_cookies| {
-            for (pass_cookies) |pc| try collected_cookies.append(arena, pc);
-            cookie_hdr = try guard.mergeSetCookies(arena, cookie_hdr, pass_cookies);
-            home_resp = http.get(arena, "https://www.startpage.com/", .{
-                .timeout_ms = req.timeout_ms,
-                .deadline = req.deadline,
-                .proxy = req.proxy,
-                .cookie_header = if (cookie_hdr.len > 0) cookie_hdr else null,
-                .impersonate = true,
-                .http1_only = true,
-                .headers = &pre_headers,
-            }) catch |err| return common.mapHttpError(.startpage, err);
-            if (home_resp.set_cookies.len > 0) {
-                for (home_resp.set_cookies) |sc| try collected_cookies.append(arena, sc);
-                cookie_hdr = try guard.mergeSetCookies(arena, cookie_hdr, home_resp.set_cookies);
-            }
-        } else {
-            return .{ .err = .{ .engine = .startpage, .kind = .blocked, .detail = "Startpage Anubis PoW difficulty too high or rejected", .http_status = home_resp.status, .elapsed_ms = home_resp.elapsed_ms } };
-        }
-    }
-
-    const sc_token = extractScToken(arena, home_resp.body) orelse {
-        return .{ .err = .{ .engine = .startpage, .kind = .blocked, .detail = "Startpage missing sc form token (captcha/bot wall)", .http_status = home_resp.status, .elapsed_ms = home_resp.elapsed_ms } };
-    };
-
-    // Step 2: POST /sp/search on HTTP/1.1 with form payload + Origin/Referer (do NOT inject synthetic
-    // `preferences` cookie, which Startpage WAF rejects with 403 / empty SERP).
-    return executePostSearch(arena, req, is_japanese, lang_hdr, cookie_hdr, sc_token, &collected_cookies);
-}
-
-fn tryPostSearch(
-    arena: std.mem.Allocator,
-    req: types.SearchRequest,
-    is_japanese: bool,
-    lang_hdr: []const u8,
-    cookie_hdr: []const u8,
-    sc_token: []const u8,
-    collected_cookies: *std.ArrayList([]const u8),
-) !?types.EngineOutcome {
-    const out = try executePostSearch(arena, req, is_japanese, lang_hdr, cookie_hdr, sc_token, collected_cookies);
-    return switch (out) {
-        .ok => out,
-        .err => null,
-    };
+        .headers = &.{lang_hdr},
+    });
 }
 
 fn executePostSearch(
@@ -111,9 +100,8 @@ fn executePostSearch(
     req: types.SearchRequest,
     is_japanese: bool,
     lang_hdr: []const u8,
-    cookie_hdr: []const u8,
+    session: *Session,
     sc_token: []const u8,
-    collected_cookies: *std.ArrayList([]const u8),
 ) !types.EngineOutcome {
     const encoded_q = try common.urlEncode(arena, req.query);
     const encoded_sc = try common.urlEncode(arena, sc_token);
@@ -142,14 +130,13 @@ fn executePostSearch(
         .timeout_ms = req.timeout_ms,
         .deadline = req.deadline,
         .proxy = req.proxy,
-        .cookie_header = if (cookie_hdr.len > 0) cookie_hdr else null,
+        .cookie_header = session.cookies(),
         .impersonate = true,
         .http1_only = true,
         .post_body = form_body,
         .headers = &post_headers,
-    }) catch |err| return common.mapHttpError(.startpage, err);
-
-    for (resp.set_cookies) |sc| try collected_cookies.append(arena, sc);
+    }) catch |err| return session.stopped(err);
+    try session.add(resp.set_cookies);
 
     if (resp.status == 429) {
         return .{ .err = .{ .engine = .startpage, .kind = .rate_limited, .detail = "HTTP 429", .http_status = 429, .elapsed_ms = resp.elapsed_ms, .retry_after_sec = resp.retry_after_sec } };
@@ -163,10 +150,11 @@ fn executePostSearch(
 
     const items = try parseSerpHtml(arena, resp.body);
     if (items.len == 0) {
-        if (std.mem.indexOf(u8, resp.body, "id=\"anubis_challenge\"") != null or
-            std.mem.indexOf(u8, resp.body, "/sp/captcha") != null)
-        {
-            return .{ .err = .{ .engine = .startpage, .kind = .blocked, .detail = "Startpage challenge wall", .http_status = 200, .elapsed_ms = resp.elapsed_ms } };
+        if (std.mem.indexOf(u8, resp.body, "/sp/captcha") != null) {
+            return .{ .err = .{ .engine = .startpage, .kind = .blocked, .detail = "Startpage CAPTCHA or 403", .http_status = 200, .elapsed_ms = resp.elapsed_ms } };
+        }
+        if (std.mem.indexOf(u8, resp.body, "id=\"anubis_challenge\"") != null) {
+            return .{ .err = .{ .engine = .startpage, .kind = .blocked, .detail = session_ended, .http_status = 200, .elapsed_ms = resp.elapsed_ms } };
         }
         return .{ .err = .{ .engine = .startpage, .kind = .parser_broken, .detail = "HTTP 200 but 0 AppSerpWeb web-google items extracted", .http_status = 200, .elapsed_ms = resp.elapsed_ms } };
     }
@@ -176,7 +164,7 @@ fn executePostSearch(
     return .{ .ok = .{
         .results = items,
         .elapsed_ms = resp.elapsed_ms,
-        .set_cookies = try collected_cookies.toOwnedSlice(arena),
+        .set_cookies = session.set_cookies.items,
         .session_token = next_sc,
     } };
 }
@@ -187,7 +175,7 @@ fn solveAnubisAndPass(
     cookie_hdr: []const u8,
     req: types.SearchRequest,
     lang_hdr: []const u8,
-) !?[][]u8 {
+) (std.mem.Allocator.Error || http.Error)!?[][]u8 {
     const marker = "id=\"anubis_challenge\"";
     const mpos = std.mem.indexOf(u8, html, marker) orelse return null;
     const gt = std.mem.indexOfScalarPos(u8, html, mpos, '>') orelse return null;
@@ -229,7 +217,7 @@ fn solveAnubisAndPass(
         lang_hdr,
         "Referer: https://www.startpage.com/",
     };
-    const resp = http.get(arena, pass_url, .{
+    const resp = try http.get(arena, pass_url, .{
         .timeout_ms = req.timeout_ms,
         .deadline = req.deadline,
         .proxy = req.proxy,
@@ -238,7 +226,7 @@ fn solveAnubisAndPass(
         .http1_only = true,
         .follow_redirects = false,
         .headers = &hdrs,
-    }) catch return null;
+    });
 
     if (resp.set_cookies.len == 0) return null;
     return resp.set_cookies;

@@ -307,6 +307,9 @@ pub const EngineFailure = struct {
     http_status: u16 = 0,
     elapsed_ms: u64 = 0,
     retry_after_sec: i64 = 0,
+    /// What a search that was stopped halfway had already received, so that the next one starts from there.
+    set_cookies: []const []const u8 = &.{},
+    session_token: ?[]const u8 = null,
 };
 
 pub const EngineOutcome = union(enum) {

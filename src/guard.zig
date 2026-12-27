@@ -78,7 +78,7 @@ pub fn minIntervalMs(engine: types.EngineId) i64 {
         .startpage => 2_000,
         .ddg => 1_500,
         .mwmbl, .dblp => 1_100,
-        .yahoo_jp => 300,
+        .yahoo_jp => 200,
         .bing, .stackexchange, .openalex, .europepmc, .wikipedia, .qiita => 1_000,
         .hackernews, .github, .mdn, .egov_laws, .zenn => 500,
         .doc_catalog => 0,
@@ -293,6 +293,31 @@ pub const GuardDb = struct {
                     self.touchLastRequest(engine.name(), now_ms);
                 }
             },
+        }
+    }
+
+    /// Keeps the cookies and the token for the next search. After a refusal they are dropped instead: a session that
+    /// was refused once would be refused again after the cooldown.
+    pub fn keepSession(self: *GuardDb, allocator: std.mem.Allocator, engine: types.EngineId, outcome: types.EngineOutcome, now_sec: i64) void {
+        const cookies, const token = switch (outcome) {
+            .ok => |ok| .{ ok.set_cookies, ok.session_token },
+            .err => |f| switch (f.kind) {
+                .blocked, .rate_limited => return self.forgetSession(engine),
+                else => .{ f.set_cookies, f.session_token },
+            },
+        };
+        self.updateCookies(allocator, engine, cookies, now_sec, default_cookie_ttl_secs);
+        self.putSessionToken(engine, token orelse "", now_sec, default_token_ttl_secs);
+    }
+
+    fn forgetSession(self: *GuardDb, engine: types.EngineId) void {
+        const ename = engine.name();
+        for ([_][]const u8{ "DELETE FROM engine_cookies WHERE engine = ?1;", "DELETE FROM engine_tokens WHERE engine = ?1;" }) |sql| {
+            var stmt: ?*c.Stmt = null;
+            if (c.sqlite3_prepare_v2(self.db, sql.ptr, @intCast(sql.len), &stmt, null) != c.OK or stmt == null) continue;
+            defer _ = c.sqlite3_finalize(stmt);
+            _ = c.sqlite3_bind_text64(stmt.?, 1, ename.ptr, ename.len, null, c.UTF8);
+            _ = c.sqlite3_step(stmt.?);
         }
     }
 
@@ -822,6 +847,24 @@ test "searches at the same time get separate slots, and a refused one takes none
     try t.expectEqual(GuardDecision{ .wait_ms = 2_500 }, db.reserve(.wikipedia, 100, 100_500, 3_000));
 }
 
+test "a stopped search keeps its session, and a refused one drops it" {
+    const t = std.testing;
+    var db = try GuardDb.openInMemory();
+    defer db.close();
+    const stopped: types.EngineFailure = .{ .engine = .startpage, .kind = .timeout, .detail = "stopped", .set_cookies = &.{"pass=1; Path=/"}, .session_token = "token" };
+    db.keepSession(t.allocator, .startpage, .{ .err = stopped }, 1000);
+    var cookies = db.getCookieHeader(t.allocator, .startpage, 1001).?;
+    defer cookies.deinit(t.allocator);
+    var token = db.getSessionToken(t.allocator, .startpage, 1001).?;
+    defer token.deinit(t.allocator);
+    try t.expectEqualStrings("pass=1", cookies.header);
+    try t.expectEqualStrings("token", token.header);
+
+    db.keepSession(t.allocator, .startpage, .{ .err = .{ .engine = .startpage, .kind = .blocked, .detail = "captcha" } }, 1002);
+    try t.expectEqual(null, db.getCookieHeader(t.allocator, .startpage, 1003));
+    try t.expectEqual(null, db.getSessionToken(t.allocator, .startpage, 1003));
+}
+
 test "a late answer does not end a cooldown" {
     const t = std.testing;
     var db = try GuardDb.openInMemory();
@@ -857,12 +900,12 @@ test "a few searches at once go out together, and the window holds back the rest
     defer db.close();
     try std.testing.expectEqual(GuardDecision.proceed, db.reserve(.yahoo_jp, 100, 100_000, 60_000));
     for (1..10) |i| {
-        try std.testing.expectEqual(GuardDecision{ .wait_ms = i * 300 }, db.reserve(.yahoo_jp, 100, 100_000, 60_000));
+        try std.testing.expectEqual(GuardDecision{ .wait_ms = i * 200 }, db.reserve(.yahoo_jp, 100, 100_000, 60_000));
     }
     try std.testing.expect(db.reserve(.yahoo_jp, 100, 100_000, 60_000) == .skip_cooldown);
     // Later, the next slots open one by one as the first ones leave the window, not all at the same time.
     try std.testing.expectEqual(GuardDecision{ .wait_ms = 2_000 }, db.reserve(.yahoo_jp, 108, 108_000, 60_000));
-    try std.testing.expectEqual(GuardDecision{ .wait_ms = 2_300 }, db.reserve(.yahoo_jp, 108, 108_000, 60_000));
+    try std.testing.expectEqual(GuardDecision{ .wait_ms = 2_200 }, db.reserve(.yahoo_jp, 108, 108_000, 60_000));
 }
 
 test "cached results own their strings" {
