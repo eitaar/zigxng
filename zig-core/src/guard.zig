@@ -180,6 +180,18 @@ pub const GuardDb = struct {
         return decision;
     }
 
+    /// The engine refused us lately, so nothing at all is sent to it.
+    pub fn isResting(self: *GuardDb, engine: types.EngineId, now_sec: i64) bool {
+        const sql = "SELECT 1 FROM engine_state WHERE engine = ?1 AND cooldown_until_sec > ?2;";
+        var stmt: ?*c.Stmt = null;
+        if (c.sqlite3_prepare_v2(self.db, sql.ptr, @intCast(sql.len), &stmt, null) != c.OK or stmt == null) return false;
+        defer _ = c.sqlite3_finalize(stmt);
+        const ename = engine.name();
+        _ = c.sqlite3_bind_text64(stmt.?, 1, ename.ptr, ename.len, null, c.UTF8);
+        _ = c.sqlite3_bind_int64(stmt.?, 2, now_sec);
+        return c.sqlite3_step(stmt.?) == c.ROW;
+    }
+
     fn checkBeforeRequest(self: *GuardDb, engine: types.EngineId, now_sec: i64, now_ms: i64) GuardDecision {
         const sql = "SELECT last_request_ms, cooldown_until_sec, consecutive_blocks FROM engine_state WHERE engine = ?1;";
         var stmt: ?*c.Stmt = null;
@@ -405,8 +417,10 @@ pub const GuardDb = struct {
         if (len_c <= 0) return null;
         const json_slice = ptr[0..@intCast(len_c)];
 
+        // SQLite frees `json_slice` with the statement, so no string may point into it.
         const parsed = std.json.parseFromSlice([]CachedItem, arena, json_slice, .{
             .ignore_unknown_fields = true,
+            .allocate = .alloc_always,
         }) catch return null;
 
         var out = arena.alloc(types.RawResult, parsed.value.len) catch return null;
@@ -849,4 +863,19 @@ test "threads sharing one connection never book the same slot" {
     for (threads) |thread| thread.join();
     std.mem.sort(u64, &waits, {}, std.sort.asc(u64));
     for (waits, 0..) |wait, i| try t.expectEqual(@as(u64, i * 1_000), wait);
+}
+
+test "cached results own their strings" {
+    var db = try GuardDb.openInMemory();
+    defer db.close();
+    const item: types.RawResult = .{ .url = "https://ziglang.org/", .title = "Zig", .content = "text", .engine = .brave, .position = 1, .published_date = "2026-12-27", .host = "ziglang.org" };
+    db.putCachedResults(std.testing.allocator, "k", &.{item}, 100, 60);
+
+    var buf: [16 * 1024]u8 = undefined;
+    var fixed: std.heap.FixedBufferAllocator = .init(&buf);
+    const got = db.getCachedResults(fixed.allocator(), .brave, "k", 120) orelse return error.TestUnexpectedResult;
+    for ([_][]const u8{ got[0].url, got[0].title, got[0].content, got[0].published_date.?, got[0].host }) |text| {
+        try std.testing.expect(fixed.ownsSlice(@constCast(text)));
+    }
+    try std.testing.expectEqualStrings("ziglang.org", got[0].host);
 }

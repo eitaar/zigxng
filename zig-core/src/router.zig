@@ -72,82 +72,72 @@ pub fn containsJapanese(s: []const u8) bool {
     return false;
 }
 
-const tech_keywords = [_][]const u8{
-    "zig",   "rust",      "cargo",     "github",     "git",      "python",
-    "npm",   "crate",     "error",     "exception",  "segfault", "compiler",
-    "api",   "sdk",       "mcp",       "sqlite",     "http",     "tls",
-    "linux", "glibc",     "docker",    "kubernetes", "std.",     "::",
-    "docs",  "benchmark", "algorithm", "regex",      "json",     "cli",
-};
+/// Words that make a query technical. Each is compared with whole words of the query, so "digital" is not
+/// about git and "trust" is not about Rust.
+const tech_words = std.StaticStringMap(void).initComptime(blk: {
+    const list = [_][]const u8{
+        "zig",        "rust",      "cargo",      "crate",     "python",     "pip",        "venv",       "asyncio",   "django",
+        "golang",     "goroutine", "java",       "kotlin",    "swift",      "scala",      "ruby",       "rails",     "php",
+        "laravel",    "c++",       "c#",         "clang",     "gcc",        "llvm",       "javascript", "js",        "typescript",
+        "ts",         "nodejs",    "node.js",    "npm",       "yarn",       "pnpm",       "deno",       "bun",       "react",
+        "useeffect",  "usestate",  "next.js",    "nextjs",    "vue",        "svelte",     "astro",      "tailwind",  "vite",
+        "webpack",    "css",       "html",       "dom",       "wasm",       "webassembly", "json",      "yaml",      "toml",
+        "xml",        "regex",     "sql",        "postgres",  "postgresql", "mysql",      "sqlite",     "redis",     "mongodb",
+        "graphql",    "grpc",      "http",       "https",     "http2",      "http3",      "tls",        "ssl",       "tcp",
+        "udp",        "dns",       "websocket",  "cors",      "oauth",      "jwt",        "nginx",      "apache",    "curl",
+        "docker",     "dockerfile", "kubernetes", "kubectl",  "k8s",        "helm",       "terraform",  "ansible",   "aws",
+        "gcp",        "azure",     "lambda",     "cloudflare", "git",       "github",     "gitlab",     "linux",     "systemd",
+        "kernel",     "glibc",     "bash",       "zsh",       "shell",      "vim",        "neovim",     "emacs",     "ffmpeg",
+        "cuda",       "pytorch",   "tensorflow", "numpy",     "pandas",     "llm",        "mcp",        "api",       "sdk",
+        "cli",        "ide",       "compiler",   "linker",    "runtime",    "async",      "mutex",      "segfault",  "exception",
+        "stacktrace", "docs",      "benchmark",  "algorithm", "android",    "ios",        "flutter",    "electron",  "tauri",
+    };
+    var pairs: [list.len]struct { []const u8, void } = undefined;
+    for (list, 0..) |word, i| pairs[i] = .{ word, {} };
+    break :blk pairs;
+});
 
 pub fn looksTechnical(query: []const u8) bool {
-    if (std.mem.indexOf(u8, query, "::") != null or
-        std.mem.indexOf(u8, query, "->") != null or
-        std.mem.indexOf(u8, query, "--") != null)
-    {
-        return true;
+    for ([_][]const u8{ "::", "->", "--", "std.", "()" }) |mark| {
+        if (std.mem.indexOf(u8, query, mark) != null) return true;
     }
-    var lower_buf: [256]u8 = undefined;
-    const n = @min(query.len, lower_buf.len);
-    for (0..n) |i| lower_buf[i] = std.ascii.toLower(query[i]);
-    const lower = lower_buf[0..n];
+    return hasWordIn(tech_words, query);
+}
 
-    for (tech_keywords) |kw| {
-        if (std.mem.indexOf(u8, lower, kw) != null) return true;
+const academic_words = std.StaticStringMap(void).initComptime(.{
+    .{"paper"},     .{"papers"},     .{"arxiv"},      .{"doi"},     .{"preprint"},   .{"survey"},     .{"literature"},
+    .{"theorem"},   .{"proof"},      .{"citation"},   .{"journal"}, .{"meta-analysis"}, .{"biomedical"}, .{"crispr"},
+    .{"genome"},    .{"microbiome"}, .{"perovskite"}, .{"tokamak"}, .{"alphafold"},  .{"superconductivity"},
+});
+
+/// The words of the query, split where a script ends too: "Rustの所有権" has the word "rust".
+fn hasWordIn(words: std.StaticStringMap(void), query: []const u8) bool {
+    var start: usize = 0;
+    var i: usize = 0;
+    while (i <= query.len) : (i += 1) {
+        const part_of_word = i < query.len and (std.ascii.isAlphanumeric(query[i]) or std.mem.indexOfScalar(u8, "+#-.", query[i]) != null);
+        if (part_of_word) continue;
+        const word = std.mem.trimEnd(u8, query[start..i], ".-");
+        var buf: [24]u8 = undefined;
+        if (word.len > 0 and word.len <= buf.len and words.has(std.ascii.lowerString(&buf, word))) return true;
+        start = i + 1;
     }
     return false;
 }
 
-const academic_keywords = [_][]const u8{
-    "paper",             "arxiv",     "doi",     "survey",     "literature",
-    "transformer",       "crispr",    "genome",  "clinical",   "theorem",
-    "proof",             "retrieval", "neural",  "diffusion",  "meta-analysis",
-    "citation",          "preprint",  "journal", "biomedical", "quantum",
-    "mrna",              "vaccine",   "protein", "microbiome", "perovskite",
-    "superconductivity", "tokamak",   "lensing", "dendrite",   "alphafold",
-    "論文",
-    "研究",
-    "学会",
-    "サーベイ",
-    "査読",
-};
-
-const ja_law_keywords = [_][]const u8{
-    "法",
-    "法令",
-    "法律",
-    "条文",
-    "控除",
-    "確定申告",
-    "税",
-    "年金",
-    "労働",
-    "憲法",
-    "民法",
-    "著作権",
-    "個人情報",
-    "インボイス",
-    "ふるさと納税",
-    "マイナンバー",
-};
-
+/// Queries about the text of a law. Tax or pension questions are better answered by the agencies.
 pub fn looksLegalJa(query: []const u8) bool {
-    for (ja_law_keywords) |kw| {
-        if (std.mem.indexOf(u8, query, kw) != null) return true;
+    for ([_][]const u8{ "法令", "法律", "条文", "憲法", "民法", "刑法", "会社法", "基準法", "施行令", "施行規則", "政令", "省令", "著作権法", "保護法" }) |word| {
+        if (std.mem.indexOf(u8, query, word) != null) return true;
     }
     return false;
 }
 
 pub fn looksAcademic(query: []const u8) bool {
-    var lower_buf: [256]u8 = undefined;
-    const n = @min(query.len, lower_buf.len);
-    for (0..n) |i| lower_buf[i] = std.ascii.toLower(query[i]);
-    const lower = lower_buf[0..n];
-
-    for (academic_keywords) |kw| {
-        if (std.mem.indexOf(u8, lower, kw) != null) return true;
+    for ([_][]const u8{ "論文", "査読", "学会", "先行研究" }) |word| {
+        if (std.mem.indexOf(u8, query, word) != null) return true;
     }
-    return false;
+    return hasWordIn(academic_words, query);
 }
 
 pub fn hasSiteOperator(query: []const u8) bool {
@@ -178,46 +168,36 @@ pub fn plan(req: types.SearchRequest) RoutePlan {
         return rp;
     }
 
+    // yahoo_jp has the broadest index and answers English queries as well, so every search asks it first.
     switch (category) {
         .ja_general => {
-            if (looksLegalJa(req.query)) {
-                rp.setPrimary(&.{ .yahoo_jp, .doc_catalog, .egov_laws, .wikipedia });
-                rp.setFallback(&.{ .startpage, .brave, .ddg, .google_news, .mwmbl });
-            } else {
-                rp.setPrimary(&.{ .yahoo_jp, .doc_catalog, .wikipedia });
-                rp.setFallback(&.{ .startpage, .brave, .ddg, .google_news, .mwmbl });
-            }
+            rp.setPrimary(if (looksLegalJa(req.query))
+                &.{ .yahoo_jp, .doc_catalog, .egov_laws, .wikipedia }
+            else
+                &.{ .yahoo_jp, .doc_catalog, .wikipedia });
+            rp.setFallback(&.{ .startpage, .brave, .ddg, .google_news, .mwmbl });
         },
         .en_general => {
-            rp.setPrimary(&.{ .startpage, .brave, .mwmbl, .doc_catalog });
-            rp.setFallback(&.{ .ddg, .wikipedia, .google_news, .mdn });
+            rp.setPrimary(&.{ .yahoo_jp, .startpage, .brave, .wikipedia, .doc_catalog });
+            rp.setFallback(&.{ .ddg, .mwmbl, .google_news });
         },
-        .tech => {
-            if (is_ja) {
-                rp.setPrimary(&.{ .yahoo_jp, .zenn, .qiita, .doc_catalog, .mdn, .stackexchange });
-                rp.setFallback(&.{ .startpage, .brave, .mwmbl, .github, .ddg });
-            } else {
-                rp.setPrimary(&.{ .startpage, .brave, .doc_catalog, .mdn, .stackexchange });
-                rp.setFallback(&.{ .mwmbl, .ddg, .github, .wikipedia, .dblp });
-            }
+        .tech => if (is_ja) {
+            rp.setPrimary(&.{ .yahoo_jp, .brave, .zenn, .qiita, .doc_catalog, .mdn });
+            rp.setFallback(&.{ .startpage, .ddg, .stackexchange, .mwmbl, .github });
+        } else {
+            rp.setPrimary(&.{ .yahoo_jp, .startpage, .brave, .doc_catalog, .mdn, .stackexchange });
+            rp.setFallback(&.{ .ddg, .mwmbl, .github });
         },
-        .academic => {
-            if (is_ja) {
-                rp.setPrimary(&.{ .yahoo_jp, .arxiv, .openalex, .europepmc });
-                rp.setFallback(&.{ .dblp, .startpage, .wikipedia, .ddg, .mwmbl });
-            } else {
-                rp.setPrimary(&.{ .arxiv, .openalex, .europepmc, .dblp });
-                rp.setFallback(&.{ .startpage, .brave, .ddg, .wikipedia, .mwmbl });
-            }
+        .academic => if (is_ja) {
+            rp.setPrimary(&.{ .yahoo_jp, .arxiv, .openalex, .europepmc });
+            rp.setFallback(&.{ .startpage, .brave, .ddg, .wikipedia });
+        } else {
+            rp.setPrimary(&.{ .yahoo_jp, .startpage, .arxiv, .openalex, .europepmc, .dblp });
+            rp.setFallback(&.{ .brave, .ddg, .wikipedia });
         },
         .domain_scoped => {
-            if (is_ja) {
-                rp.setPrimary(&.{ .yahoo_jp, .startpage, .brave });
-                rp.setFallback(&.{ .ddg, .google_news, .mwmbl });
-            } else {
-                rp.setPrimary(&.{ .startpage, .brave, .mwmbl });
-                rp.setFallback(&.{ .ddg, .google_news });
-            }
+            rp.setPrimary(&.{ .yahoo_jp, .startpage, .brave });
+            rp.setFallback(&.{ .ddg, .google_news, .mwmbl });
         },
     }
     if (req.time_range != .any) rp.requireFreshness();
@@ -329,14 +309,14 @@ test "classifies japanese, english, tech, and domain queries" {
     try t.expect(ja.is_japanese);
     try t.expectEqual(types.EngineId.yahoo_jp, ja.primary()[0]);
     try t.expectEqual(types.EngineId.doc_catalog, ja.primary()[1]);
-    try t.expectEqual(types.EngineId.egov_laws, ja.primary()[2]);
 
     const tech_ja = plan(.{ .query = "Zig 0.17 std.Io 使い方" });
     try t.expectEqual(types.QueryCategory.tech, tech_ja.category);
     try t.expect(tech_ja.is_japanese);
 
-    const tech_en = plan(.{ .query = "tokio runtime spawn" });
-    try t.expectEqual(types.QueryCategory.en_general, tech_en.category);
+    const general_en = plan(.{ .query = "sourdough starter feeding schedule" });
+    try t.expectEqual(types.QueryCategory.en_general, general_en.category);
+    try t.expectEqual(types.EngineId.yahoo_jp, general_en.primary()[0]);
 
     const tech_en2 = plan(.{ .query = "rust cargo build error" });
     try t.expectEqual(types.QueryCategory.tech, tech_en2.category);
@@ -347,8 +327,18 @@ test "classifies japanese, english, tech, and domain queries" {
 
     const acad = plan(.{ .query = "attention is all you need transformer paper" });
     try t.expectEqual(types.QueryCategory.academic, acad.category);
-    try t.expectEqual(types.EngineId.arxiv, acad.primary()[0]);
-    try t.expectEqual(types.EngineId.openalex, acad.primary()[1]);
+    try t.expect(std.mem.indexOfScalar(types.EngineId, acad.primary(), .arxiv) != null);
+}
+
+test "keywords match whole words" {
+    const t = std.testing;
+    for ([_][]const u8{ "Rustの所有権", "C++ ring buffer", "python venv の作り方", "HTTP 429", "git rebase --onto", "next.js" }) |q| try t.expect(looksTechnical(q));
+    for ([_][]const u8{ "digital marketing", "trust fund tax", "national docsis map", "capital gains", "error budget holiday" }) |q| try t.expect(!looksTechnical(q));
+    try t.expect(looksAcademic("LoRA paper"));
+    try t.expect(looksAcademic("拡散モデル 論文"));
+    for ([_][]const u8{ "newspaper archive", "vaccine side effects", "journalism school" }) |q| try t.expect(!looksAcademic(q));
+    try t.expect(looksLegalJa("労働基準法 年次有給休暇"));
+    for ([_][]const u8{ "目玉焼き 作り方 方法", "確定申告 医療費控除", "消費税 計算" }) |q| try t.expect(!looksLegalJa(q));
 }
 
 test "explicit engines override router" {

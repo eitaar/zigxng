@@ -10,6 +10,7 @@ const query_expand = @import("query_expand.zig");
 const http = @import("http_client.zig");
 const engines = @import("engines/engines.zig");
 const dates = @import("dates.zig");
+const text = @import("text.zig");
 
 fn nowWall(io: std.Io) struct { sec: i64, ms: i64 } {
     const ts = std.Io.Clock.real.now(io);
@@ -45,9 +46,9 @@ fn cloneOutcomeCompact(alloc: std.mem.Allocator, res: types.EngineOutcome, now_s
                 else
                     null;
                 items[idx] = .{
-                    .url = try alloc.dupe(u8, r.url),
-                    .title = try alloc.dupe(u8, r.title),
-                    .content = try alloc.dupe(u8, if (leading) |found| found.rest else r.content),
+                    .url = try text.toUtf8(alloc, r.url),
+                    .title = try text.toUtf8(alloc, r.title),
+                    .content = try text.toUtf8(alloc, if (leading) |found| found.rest else r.content),
                     .engine = r.engine,
                     .position = r.position,
                     .published_date = if (date) |d| try alloc.dupe(u8, d) else null,
@@ -463,6 +464,7 @@ fn findDestinations(
         }
     };
     const now = nowWall(io);
+    if (guard_ptr) |db| if (db.isResting(.brave, now.sec)) return false;
     var lookups: [8]Lookup = undefined;
     var count: usize = 0;
     var changed = false;
