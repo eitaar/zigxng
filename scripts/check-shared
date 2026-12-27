@@ -7,9 +7,12 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 zrawl="${ZRAWL_DIR:-$root/../zrawl}"
 [ -d "$zrawl/src" ] || { echo "check-shared: Zrawl が見つからない: $zrawl" >&2; exit 2; }
+# Zrawl の c_lexbor.zig は、Zrawl だけが使う軽い木(plain_tree.zig)を読み込む。js_dom.zig はそれに合わせてある。
+apart=" c_lexbor.zig js_dom.zig "
 status=0
 for file in "$root"/src/shared/*.zig; do
   name="$(basename "$file")"
+  [[ "$apart" == *" $name "* ]] && continue
   cmp -s "$file" "$zrawl/src/$name" && continue
   if [ "${1:-}" = --sync ]; then cp "$zrawl/src/$name" "$file"; echo "更新した: $name"
   else echo "ずれている: $name"; status=1; fi
