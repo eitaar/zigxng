@@ -53,6 +53,9 @@ pub const HttpResponse = struct {
     }
 };
 
+/// Public APIs ask clients to name themselves. Search pages get the User-Agent of Chrome instead.
+pub const api_user_agent = "ZigXNG/" ++ types.version ++ " (self-hosted metasearch)";
+
 pub const FetchOpts = struct {
     timeout_ms: u31 = 12_000,
     /// The transfer is dropped when this passes, whatever `timeout_ms` says.

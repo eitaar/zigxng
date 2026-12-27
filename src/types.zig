@@ -3,6 +3,9 @@
 
 const std = @import("std");
 
+/// The same number as in build.zig.zon.
+pub const version = "0.1.0";
+
 pub const EngineId = enum {
     google,
     startpage,

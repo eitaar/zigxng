@@ -11,7 +11,7 @@ pub const usage =
     \\  zigxng check-engines [--json] [--timeout-ms N]
     \\  zigxng mcp [--timeout-ms N] [--proxy URL] [--state-dir PATH]
     \\  zigxng serve [--bind 127.0.0.1] [--port 19104] [--timeout-ms N] [--proxy URL] [--state-dir PATH]
-    \\  zigxng --help
+    \\  zigxng --help | --version
     \\
     \\Options:
     \\  --format json|jsonl|urls|text   Output format (default: json)
@@ -35,6 +35,7 @@ pub const usage =
 
 pub const Command = union(enum) {
     help,
+    version,
     search: types.SearchRequest,
     check_engines: struct {
         json: bool = false,
@@ -81,6 +82,7 @@ pub fn parse(
 ) ParseError!Command {
     if (args.len == 0) return .help;
     const first = args[0];
+    if (std.mem.eql(u8, first, "--version")) return .version;
     if (std.mem.eql(u8, first, "-h") or std.mem.eql(u8, first, "--help") or std.mem.eql(u8, first, "help")) {
         return .help;
     }

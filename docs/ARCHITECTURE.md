@@ -17,12 +17,16 @@ Query (CLI / HTTP / MCP)
 [3. Engine Pool]                ← 並列実行。検索先ごとに 10 分のキャッシュと休止の記録を見る
   │   ├─ Transport: libcurl-impersonate + Proxy Rotation
   │   ├─ Parser: lexbor 専用 SERP パーサー
+  │   ├─ Deadline: 結果がそろったら、遅い検索先を打ち切る
   │   └─ Fallback: 結果が足りなければ予備の検索先へ
   ▼
 [4. Post-Process Pipeline]      ← 純粋関数（URL正規化 → 加重RRF → ドメイン上限・ノイズ減点）
   │
   ▼
-[5. Output Formatter]           ← JSONL / JSON / Compact Agent Text / URLs-only
+[5. Destinations]               ← 残った Brave の中継リンクだけ、行き先を調べる
+  │
+  ▼
+[6. Output Formatter]           ← JSONL / JSON / Compact Agent Text / URLs-only
   │
   ▼ (パイプ)
 [Zrawl]                         ← 5 段の取得で本文を抽出（Markdown / JSON）
@@ -49,14 +53,23 @@ Query (CLI / HTTP / MCP)
 
 | 分類 | 最初の検索先 | 予備 |
 |---|---|---|
-| 日本語の一般 | Yahoo! JAPAN、カタログ、Wikipedia(法令や税の語があれば e-Gov も) | Startpage、Brave、DuckDuckGo、Google News、Mwmbl |
-| 英語の一般 | Startpage、Brave、Mwmbl、カタログ | DuckDuckGo、Wikipedia、Google News、MDN |
-| 日本語の技術 | Yahoo! JAPAN、Zenn、Qiita、カタログ、MDN、Stack Exchange | Startpage、Brave、Mwmbl、GitHub、DuckDuckGo |
-| 英語の技術 | Startpage、Brave、カタログ、MDN、Stack Exchange | Mwmbl、DuckDuckGo、GitHub、Wikipedia、DBLP |
-| 日本語の論文 | Yahoo! JAPAN、arXiv、OpenAlex、Europe PMC | DBLP、Startpage、Wikipedia、DuckDuckGo、Mwmbl |
-| 英語の論文 | arXiv、OpenAlex、Europe PMC、DBLP | Startpage、Brave、DuckDuckGo、Wikipedia、Mwmbl |
-| サイト限定、日本語 | Yahoo! JAPAN、Startpage、Brave | DuckDuckGo、Google News、Mwmbl |
-| サイト限定、英語 | Startpage、Brave、Mwmbl | DuckDuckGo、Google News |
+| 日本語の一般 | Yahoo! JAPAN、カタログ、Wikipedia(法令名や条文の語があれば e-Gov も) | Startpage、Brave、DuckDuckGo、Google News、Mwmbl |
+| 英語の一般 | Yahoo! JAPAN、Startpage、Brave、Wikipedia、カタログ | DuckDuckGo、Mwmbl、Google News |
+| 日本語の技術 | Yahoo! JAPAN、Brave、Zenn、MDN、カタログ | Startpage、DuckDuckGo、Qiita、Stack Exchange、Mwmbl、GitHub |
+| 英語の技術 | Yahoo! JAPAN、Startpage、Brave、MDN、カタログ | DuckDuckGo、Stack Exchange、Mwmbl、GitHub |
+| 日本語の論文 | Yahoo! JAPAN、arXiv、OpenAlex、Europe PMC | Startpage、Brave、DuckDuckGo、Wikipedia |
+| 英語の論文 | Yahoo! JAPAN、Startpage、arXiv、OpenAlex、Europe PMC、DBLP | Brave、DuckDuckGo、Wikipedia |
+| サイト限定 | Yahoo! JAPAN、Startpage、Brave | DuckDuckGo、Google News、Mwmbl |
+
+キーワードは単語の単位で比べます。`rust` は「Rustの所有権」に一致しますが、`trust` には一致しません。
+
+### 遅い検索先の打ち切り
+
+いちばん遅い検索先に全体を合わせると、応答の時間がその検索先で決まります。`runner.zig` の `Batch` が次のように打ち切ります。
+
+- 6 件(`--max-results` がそれより少なければその件数)がそろったら、250 ミリ秒だけ待って残りを止めます。開始から 900 ミリ秒までは止めません。
+- 止めた検索先は、`timeout` と「ほかの検索先が答えたので止めた」という説明を付けて報告します。0 件とは区別します。
+- `--engines` で名指しした検索先は、最後まで待ちます。
 
 ### 期間とサイトの指定
 
@@ -93,13 +106,24 @@ pub const EngineErrorKind = enum {
    - `utm_*`, `fbclid`, `gclid`, 検索エンジンのリダイレクトラッパー URL を除去。
    - 末尾スラッシュ・スキーム（`http`→`https` 正規化比較）・`m.` モバイルサブドメインの重複を検出し、代表 URL に統合する。
 2. **加重 RRF（Weighted Reciprocal Rank Fusion）**
-   - 各結果のスコアを次式で計算する（定数 $k = 60$ を既定値）。
-     $$\text{score}(d) = \sum_{e \in E(d)} \frac{w_{e, c}}{k + \text{rank}_e(d)}$$
-   - $w_{e, c}$ はクエリカテゴリ $c$ ごとのエンジン $e$ の重み。複数エンジンで上位に出た URL が自然に最上位へ集まる。
-3. **ドメイン多様性＆ノイズ制御**
-   - 同一ドメインの上限キャップ（既定: 上位 10 件中最大 2 件、`--include-domains` 指定時は解除）。
-   - SEO まとめサイト・コピーサイト・スパムドメインの減点リスト（設定ファイルで上書き可能）。
-   - 公式ドキュメント・自治体（`.go.jp` / `.lg.jp`）・学術（`.ac.jp` / `.edu`）・一次リポジトリへの軽い加点オプション。
+   - 各結果のスコアを次式で計算する。$k = 6$ とする。
+     $$\text{score}(d) = \sum_{e \in E(d)} \frac{w_e}{k + \text{rank}_e(d)}$$
+   - $w_e$ は検索先の重み。Web 全体を探す検索先は 1.0、論文とニュースは 0.5、1 つのサイトや小さな索引だけを探す検索先は 0.25 とする。
+   - 複数の検索先が返した URL は点が足され、抜粋もつながる。
+3. **サイトの性質による係数**
+   - 質問に名前が出ているサイト(`postgresql` を含む質問での `postgresql.org` など)は 2.0 倍。
+   - 公的機関、自治体、公式の参照文書は 1.5 倍。
+   - 質問掲示板は 0.5 倍、内容の薄いサイトは 0.3 倍。
+4. **ドメインの上限**
+   - 同じドメインは 2 件まで。`--include-domains` を指定したときは外す。
+
+### Brave の中継リンク
+
+Brave の結果には、行き先の URL が `search.brave.com/go/...` の中に隠れているものがあります。画面のパンくずから URL を組み立てると、実在しないページになることがありました。
+
+- 同じホストと同じ題名の結果がほかの検索先にあれば、そちらへまとめます。
+- 残ったものは、上位の 8 件までに限って中継の行き先を読みます。待つ時間は 900 ミリ秒までです。
+- 分かった行き先はキャッシュに残します。Brave が休止しているときは何も送りません。
 
 ## SQLite の保存先
 
@@ -114,13 +138,14 @@ pub const EngineErrorKind = enum {
 ## モジュール
 
 ```text
-zig-core/src/
+src/
   main.zig, cli.zig   入口と引数
   server.zig          HTTP サーバー(RustXNG の /search と互換)
   mcp.zig             MCP サーバー(検索だけ)
   router.zig          分類と検索先の選択(純粋関数)
+  dates.zig, text.zig 日付と文字列の共通処理(純粋関数)
   query_expand.zig    補助のクエリを作る(純粋関数)
-  runner.zig          並列実行と予備への切り替え
+  runner.zig          並列実行、打ち切り、予備への切り替え
   rank.zig            URL の正規化、加重 RRF、ドメインの上限(純粋関数)
   output.zig          JSON、JSONL、URL だけ、テキストの出力
   guard.zig           休止、間隔、キャッシュ、Cookie(SQLite)

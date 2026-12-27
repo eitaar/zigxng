@@ -30,8 +30,8 @@ deploy() { # 名前 リポジトリ ビルドする場所
 }
 
 case "${1:-all}" in
-  all) deploy zigxng "$root" "$root/zig-core"; deploy zrawl "$zrawl" "$zrawl" ;;
-  zigxng) deploy zigxng "$root" "$root/zig-core" ;;
+  all) deploy zigxng "$root" "$root"; deploy zrawl "$zrawl" "$zrawl" ;;
+  zigxng) deploy zigxng "$root" "$root" ;;
   zrawl) deploy zrawl "$zrawl" "$zrawl" ;;
   *) echo "使い方: scripts/deploy-local [zigxng|zrawl]" >&2; exit 2 ;;
 esac

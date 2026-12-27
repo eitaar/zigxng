@@ -51,6 +51,11 @@ pub fn main(init: std.process.Init) !u8 {
             try stdout.interface.flush();
             return 0;
         },
+        .version => {
+            try stdout.interface.writeAll("zigxng " ++ types.version ++ "\n");
+            try stdout.interface.flush();
+            return 0;
+        },
         .search => |req| {
             var res = try runner.executeSearch(init.gpa, io, req);
             defer res.deinit();

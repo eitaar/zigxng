@@ -8,7 +8,7 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 zrawl="${ZRAWL_DIR:-$root/../zrawl}"
 [ -d "$zrawl/src" ] || { echo "check-shared: Zrawl が見つからない: $zrawl" >&2; exit 2; }
 status=0
-for file in "$root"/zig-core/src/shared/*.zig; do
+for file in "$root"/src/shared/*.zig; do
   name="$(basename "$file")"
   cmp -s "$file" "$zrawl/src/$name" && continue
   if [ "${1:-}" = --sync ]; then cp "$zrawl/src/$name" "$file"; echo "更新した: $name"

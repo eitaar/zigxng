@@ -144,7 +144,7 @@ pub fn handleMessageWithGuard(
         try js.objectField("name");
         try js.write("zigxng");
         try js.objectField("version");
-        try js.write("0.2.0");
+        try js.write(types.version);
         try js.endObject();
         try js.endObject();
         try js.endObject();

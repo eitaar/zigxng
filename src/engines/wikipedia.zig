@@ -80,7 +80,7 @@ fn fetchWiki(
         .deadline = req.deadline,
         .proxy = req.proxy,
         .impersonate = false,
-        .user_agent = "ZigXNG/0.1 (self-hosted metasearch)",
+        .user_agent = http.api_user_agent,
         .headers = &headers,
     }) catch |err| return common.mapHttpError(.wikipedia, err);
 

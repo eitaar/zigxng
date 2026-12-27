@@ -8,7 +8,7 @@ ZigXNG は **Chrome / ヘッドレスブラウザを一切起動しない**。
 - **理由 2（利用者 IP の保護）**: JS チャレンジや `/sorry/` を無理に突破・連打すると、利用者の回線 IP 全体がフラグ立て・CAPTCHA 化・レート制限されるリスクが高い。
 - **実行層の上限**: 純 Zig + `libcurl-impersonate`（TLS/HTTP2/HTTP3 模倣）+ `lexbor` + SQLite 状態管理に限定する。素の HTTP で越えられない壁（Google の `/httpservice/retry/enablejs` や DDG の `anomaly-modal`）は、即座に型付き失敗（`blocked`）として退き、サーキットブレーカーでクールダウンに入れる。
 
-## 2. 利用者リスクを最小化する 4 層防御（`zig-core/src/guard.zig`）
+## 2. 利用者リスクを最小化する 4 層防御（`src/guard.zig`）
 
 単一の SQLite DB（`$XDG_CACHE_HOME/zigxng/state-v1.sqlite3`、フォールバック `$HOME/.cache/zigxng/state-v1.sqlite3`）で、プロセスをまたいだ保護状態を一元管理する。
 
@@ -31,14 +31,19 @@ ZigXNG は **Chrome / ヘッドレスブラウザを一切起動しない**。
   - 2,000 ミリ秒: `startpage`
   - 1,500 ミリ秒: `ddg`
   - 1,100 ミリ秒: `mwmbl`、`dblp`
-  - 1,000 ミリ秒: `yahoo_jp`、`bing`、`wikipedia`、`stackexchange`、`openalex`、`europepmc`、`qiita`
+  - 1,000 ミリ秒: `bing`、`wikipedia`、`stackexchange`、`openalex`、`europepmc`、`qiita`
   - 500 ミリ秒: `github`、`mdn`、`zenn`、`hackernews`、`egov_laws`
-- 回数の上限: `brave` は 60 秒に 5 回、`google` は 60 秒に 4 回、`qiita` は 1 時間に 45 回。
+  - 300 ミリ秒: `yahoo_jp`
+- 回数の上限: `brave` は 60 秒に 5 回、`google` は 60 秒に 4 回、`startpage` は 60 秒に 3 回、`yahoo_jp` は 5 秒に 5 回、`qiita` は 1 時間に 45 回。
 
 ### 層 4: 短時間クエリ結果キャッシュ（10分 TTL）
 - `engine|lang|time_range|query` をキーに、正常取得した生結果を10分間 SQLite にキャッシュする。
 - エージェントや利用者が短時間に同一クエリを再実行しても外部へ通信を飛ばさない（`--no-cache` で読み出しのみバイパス可能、サーキットブレーカーは常に有効）。
 
-## 3. この方針と合っていない点
+## 3. Startpage の扱い
 
-`startpage` は Anubis の計算課題を解いて通過している。「確認画面に当たったら退く」という上の方針に合っていない。扱いは [DECISIONS.md](DECISIONS.md) の「未決」に書いた。
+`startpage` は、Anubis の計算課題を解いて結果を受け取る。計算課題は人の確認ではなく、要求 1 回ごとに計算の手間を求める仕組みなので、解いて進むと決めた（D-013）。次の線は越えない。
+
+- 難易度 4 までの課題だけを解く。それより難しい課題が出たら `blocked` として退く。
+- CAPTCHA が出たら `blocked` として休止に入る。
+- 60 秒に 3 回を超えて問い合わせない。
