@@ -30,7 +30,29 @@ The slow answers came after Yahoo! JAPAN had refused a request and was being lef
 
 ## Quick start
 
-ZigXNG builds and runs on Linux x86_64 only. There is no prebuilt binary yet. You need:
+Download the archive for your system from the [releases page](https://github.com/iiinno/zigxng/releases/latest).
+
+| System | Archive |
+|---|---|
+| Linux x86_64, glibc 2.17 or later | `zigxng-v0.1.0-linux-x86_64.tar.gz` |
+| macOS 13 or later, Apple silicon | `zigxng-v0.1.0-macos-arm64.tar.gz` |
+| macOS 13 or later, Intel | `zigxng-v0.1.0-macos-x86_64.tar.gz` |
+| Windows 10 or later, x86_64 | `zigxng-v0.1.0-windows-x86_64.zip` |
+
+On Linux and macOS:
+
+```sh
+tar xzf zigxng-v0.1.0-linux-x86_64.tar.gz
+./zigxng-v0.1.0-linux-x86_64/zigxng search "sqlite wal checkpoint" --text
+```
+
+On Windows, unpack the zip and keep `zigxng.exe` and `libcurl-impersonate.dll` in the same folder. `SHA256SUMS` on the releases page holds the checksums.
+
+The programs are not signed. If macOS refuses to open one that you downloaded with a browser, run `xattr -d com.apple.quarantine zigxng`. Windows may ask before the first run.
+
+### Build from source
+
+On Linux x86_64 you need:
 
 - Zig 0.17.1, as `zig` in your `PATH`
 - `git`, `curl`, `cmake`, `make`, `cc`, `ninja`, `perl`, `patch`, `unzip`, `bzip2`, `openssl`, `flock`, `nm` and `objcopy`
@@ -42,6 +64,8 @@ zig build -Doptimize=ReleaseFast
 ```
 
 The first command builds the pinned C libraries into `~/.cache/zrawl-zig-deps`, which Zrawl uses too. A release binary runs on glibc 2.17 or later. SQLite is compiled in.
+
+On macOS and Windows, `./scripts/fetch-zig-deps.sh` and `zig build -Doptimize=ReleaseFast` are enough. They need Zig 0.17.1, `git`, `curl` and `openssl`, plus the Xcode command line tools on macOS and Git Bash on Windows.
 
 ## Examples
 
@@ -91,7 +115,7 @@ ZigXNG knows 23 engines. Google, Bing, Mojeek, Marginalia and Hacker News are as
 
 ## Known limits
 
-- **Platform.** Only Linux x86_64 is supported.
+- **Platform.** The measurements above come from Linux. macOS and Windows run the same tests, but we have not measured them.
 - **It reads the result pages of search engines.** They can change their pages or refuse you at any time. In our tests Yahoo! JAPAN refused after roughly 70 to 90 requests in six or seven minutes, and Brave after about 25 in five. ZigXNG asks once more as another browser, then uses the other engines and tells you so. Check the terms of each engine before you rely on it.
 - **Snippets are short.** ZigXNG passes on what the engines show, usually about 100 characters. Use Zrawl to read the page.
 - **It leans toward Japanese and English.** Other languages work, but we have not tuned or measured them.

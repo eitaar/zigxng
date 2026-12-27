@@ -5,6 +5,7 @@
 
 const std = @import("std");
 const c = @import("shared/c_curl.zig");
+const sys = @import("shared/sys.zig");
 const types = @import("types.zig");
 
 const OPT_USERAGENT: c.Option = 10018;
@@ -471,9 +472,7 @@ fn fetch(allocator: std.mem.Allocator, url: []const u8, opts: FetchOpts) Error!H
 
 /// Answers on 127.0.0.1 and counts the connections it accepted.
 const TestSite = struct {
-    const linux = std.os.linux;
-
-    fd: i32,
+    fd: sys.Socket,
     port: u16,
     accepted: usize = 0,
     /// The request text of the last answer.
@@ -481,31 +480,26 @@ const TestSite = struct {
     seen_len: usize = 0,
 
     fn open() !TestSite {
-        const fd: i32 = @intCast(linux.socket(linux.AF.INET, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0));
-        var address: linux.sockaddr.in = .{ .port = 0, .addr = std.mem.nativeToBig(u32, 0x7f000001) };
-        var len: linux.socklen_t = @sizeOf(linux.sockaddr.in);
-        if (linux.errno(linux.bind(fd, @ptrCast(&address), len)) != .SUCCESS) return error.Bind;
-        if (linux.errno(linux.listen(fd, 8)) != .SUCCESS) return error.Listen;
-        _ = linux.getsockname(fd, @ptrCast(&address), &len);
-        return .{ .fd = fd, .port = std.mem.bigToNative(u16, address.port) };
+        const listener = try sys.listenLoopback(8, .blocking);
+        return .{ .fd = listener.socket, .port = listener.port };
     }
 
     /// Answers `count` requests, one after the other. `/429` is refused.
     fn serve(self: *TestSite, count: usize) void {
         var left = count;
         while (left > 0) {
-            const conn: i32 = @intCast(linux.accept4(self.fd, null, null, linux.SOCK.CLOEXEC));
-            defer _ = linux.close(conn);
+            const conn = sys.accept(self.fd, .blocking);
+            defer sys.close(conn);
             self.accepted += 1;
             while (left > 0) {
-                const n = linux.read(conn, &self.seen, self.seen.len);
-                if (linux.errno(n) != .SUCCESS or n == 0) break;
-                self.seen_len = n;
-                const answer = if (std.mem.indexOf(u8, self.seen[0..n], "/429") != null)
+                const n = sys.recv(conn, &self.seen);
+                if (n <= 0) break;
+                self.seen_len = @intCast(n);
+                const answer = if (std.mem.indexOf(u8, self.seen[0..self.seen_len], "/429") != null)
                     "HTTP/1.1 429 Too Many Requests\r\nContent-Length: 2\r\n\r\nno"
                 else
                     "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
-                _ = linux.write(conn, answer.ptr, answer.len);
+                _ = sys.send(conn, answer);
                 left -= 1;
             }
         }
@@ -523,7 +517,7 @@ const TestSite = struct {
 test "requests to one site share a connection until it refuses" {
     const t = std.testing;
     var site: TestSite = try .open();
-    defer _ = TestSite.linux.close(site.fd);
+    defer sys.close(site.fd);
     const thread = try std.Thread.spawn(.{}, TestSite.serve, .{ &site, 5 });
 
     var deadline: types.Deadline = .{};
@@ -544,7 +538,7 @@ test "requests to one site share a connection until it refuses" {
 test "a header line replaces the one Chrome sends for a typed address" {
     const t = std.testing;
     var site: TestSite = try .open();
-    defer _ = TestSite.linux.close(site.fd);
+    defer sys.close(site.fd);
     const thread = try std.Thread.spawn(.{}, TestSite.serve, .{ &site, 1 });
     _ = try site.get("/", .{ .http1_only = true, .headers = &(link_headers ++ .{"Referer: https://example.org/"}) });
     thread.join();
@@ -557,7 +551,7 @@ test "a header line replaces the one Chrome sends for a typed address" {
 test "each identity sends its own User-Agent over its own connection" {
     const t = std.testing;
     var site: TestSite = try .open();
-    defer _ = TestSite.linux.close(site.fd);
+    defer sys.close(site.fd);
     const thread = try std.Thread.spawn(.{}, TestSite.serve, .{ &site, 3 });
     for ([_]types.Identity{ .chrome, .firefox, .safari }, [_][]const u8{ "Chrome/154", "Firefox/160", "Version/27" }) |identity, mark| {
         // A refusal closes the connection, and the test site serves one at a time.

@@ -11,6 +11,7 @@ const js_runner = @import("js_runner.zig");
 const mcp = @import("mcp.zig");
 const server = @import("server.zig");
 const engines = @import("engines/engines.zig");
+const sys = @import("shared/sys.zig");
 
 fn resolveDefaultStateDir(arena: std.mem.Allocator, env: *const std.process.Environ.Map) ?[]const u8 {
     if (env.get("ZIGXNG_STATE_DIR")) |dir| {
@@ -18,6 +19,10 @@ fn resolveDefaultStateDir(arena: std.mem.Allocator, env: *const std.process.Envi
     }
     if (env.get("XDG_CACHE_HOME")) |xdg| {
         if (xdg.len > 0) return std.fmt.allocPrint(arena, "{s}/zigxng", .{xdg}) catch null;
+    }
+    if (sys.os == .windows) {
+        const local = env.get("LOCALAPPDATA") orelse return null;
+        return std.fs.path.join(arena, &.{ local, "zigxng" }) catch null;
     }
     if (env.get("HOME")) |home| {
         if (home.len > 0) return std.fmt.allocPrint(arena, "{s}/.cache/zigxng", .{home}) catch null;
@@ -29,6 +34,7 @@ pub fn main(init: std.process.Init) !u8 {
     const arena = init.arena.allocator();
     const args = try init.minimal.args.toSlice(arena);
     const io = init.io;
+    sys.useUtf8Console();
 
     var stdout_buf: [16 * 1024]u8 = undefined;
     var stdout = std.Io.File.stdout().writerStreaming(io, &stdout_buf);
@@ -226,4 +232,5 @@ test {
     _ = js_runner;
     _ = mcp;
     _ = server;
+    _ = sys;
 }
