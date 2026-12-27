@@ -92,7 +92,7 @@ ZigXNG knows 23 engines. Google, Bing, Mojeek, Marginalia and Hacker News are as
 ## Known limits
 
 - **Platform.** Only Linux x86_64 is supported.
-- **It reads the result pages of search engines.** They can change their pages or refuse you at any time. In our tests Yahoo! JAPAN refused after roughly 70 to 90 requests in six or seven minutes, and Brave after about 25 in five. ZigXNG then uses the others and tells you so. Check the terms of each engine before you rely on it.
+- **It reads the result pages of search engines.** They can change their pages or refuse you at any time. In our tests Yahoo! JAPAN refused after roughly 70 to 90 requests in six or seven minutes, and Brave after about 25 in five. ZigXNG asks once more as another browser, then uses the other engines and tells you so. Check the terms of each engine before you rely on it.
 - **Snippets are short.** ZigXNG passes on what the engines show, usually about 100 characters. Use Zrawl to read the page.
 - **It leans toward Japanese and English.** Other languages work, but we have not tuned or measured them.
 

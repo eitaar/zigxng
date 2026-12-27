@@ -12,7 +12,7 @@
 | [DECISIONS.md](DECISIONS.md) | 設計判断の記録（D-001〜） | 重要な判断をしたとき |
 | [BENCHMARK.md](BENCHMARK.md) | RustXNG と比べた結果と測り方 | 順位や検索先の選び方を変えたとき |
 | [ROADMAP.md](ROADMAP.md) | 現在地と、次に考えること | 作業を終えたとき、目標を見直したとき |
-| [GOOGLE_ESCALATION.md](GOOGLE_ESCALATION.md) | Chrome を使わない方針と、利用者の IP を守る仕組み | 休止・間隔・キャッシュを変えたとき |
+| [GOOGLE_ESCALATION.md](GOOGLE_ESCALATION.md) | 断られたときの扱いと、断られにくい頼み方 | 休止・間隔・キャッシュを変えたとき |
 
 ## 記述ルール
 
