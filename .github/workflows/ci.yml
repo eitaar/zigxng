@@ -159,7 +159,7 @@ jobs:
         run: |
           cd dist
           for platform in linux-x86_64.tar.gz macos-arm64.tar.gz macos-x86_64.tar.gz windows-x86_64.zip; do
-            test -s "zigxng-$GITHUB_REF_zigxng-$platform"
+            test -s "zigxng-${GITHUB_REF_NAME}-$platform"
           done
           sha256sum zigxng-* > SHA256SUMS
           cat SHA256SUMS
