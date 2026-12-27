@@ -17,7 +17,7 @@
 #
 # 環境変数: DEPS_DIR, JOBS(既定 2), MEM_MAX(既定 4G), ZIG_BIN(--build-no-idn2 だけで使う)
 # 必要なもの: curl openssl unzip。--sqlite-only のほかでは git cmake make cc も、
-# --build-no-idn2 ではさらに ninja perl patch bzip2 nm も要る。
+# --build-no-idn2 ではさらに ninja perl patch bzip2 nm objcopy も要る。
 set -euo pipefail
 
 # ハッシュは https://sqlite.org/download.html に載っている SHA3-256。

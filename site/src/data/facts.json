@@ -23,14 +23,15 @@
     "pages_read": 38,
     "pages_total": 40,
     "false_success": 0,
-    "chrome_pages": 4,
-    "median_s": 0.4,
-    "median_mib": 5.5,
+    "chrome_pages": 3,
+    "median_s": 0.47,
+    "median_mib": 5.2,
     "batch_urls": 100,
-    "batch_s": 42.0,
+    "batch_s": 50.6,
     "article_f1": 0.9778,
     "article_f1_next": 0.9739,
     "article_f1_next_name": "rs_trafilatura",
-    "binary_mib": null
+    "binary_mib": 12.2,
+    "measured": "2026-12-27"
   }
 }
