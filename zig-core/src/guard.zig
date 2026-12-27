@@ -26,6 +26,10 @@ pub fn windowQuota(engine: types.EngineId) ?WindowQuota {
     return switch (engine) {
         .brave => .{ .max_requests = 5, .window_ms = 60_000 },
         .google => .{ .max_requests = 4, .window_ms = 60_000 },
+        // Shows a CAPTCHA after five requests in half a minute. One request every 17 seconds is fine.
+        .startpage => .{ .max_requests = 3, .window_ms = 60_000 },
+        // One per second on average, but a few at once, as when an agent starts several searches together.
+        .yahoo_jp => .{ .max_requests = 5, .window_ms = 5_000 },
         // Qiita unauthenticated API v2 cap is 60 req/hr; cap at 45/hr to stay safely under limit.
         .qiita => .{ .max_requests = 45, .window_ms = 3_600_000 },
         else => null,
@@ -74,7 +78,8 @@ pub fn minIntervalMs(engine: types.EngineId) i64 {
         .startpage => 2_000,
         .ddg => 1_500,
         .mwmbl, .dblp => 1_100,
-        .bing, .yahoo_jp, .stackexchange, .openalex, .europepmc, .wikipedia, .qiita => 1_000,
+        .yahoo_jp => 300,
+        .bing, .stackexchange, .openalex, .europepmc, .wikipedia, .qiita => 1_000,
         .hackernews, .github, .mdn, .egov_laws, .zenn => 500,
         .doc_catalog => 0,
     };
@@ -218,47 +223,29 @@ pub const GuardDb = struct {
             } };
         }
 
-        if (windowQuota(engine)) |quota| {
-            if (self.checkWindowQuota(ename, quota, now_ms)) |decision| {
-                return decision;
-            }
+        // Bookings may lie in the future, so both limits are measured from the slot, not from now.
+        const slot_ms = @max(now_ms, if (last_ms > 0) last_ms + minIntervalMs(engine) else 0);
+        const window_opens_ms = if (windowQuota(engine)) |quota| self.windowOpensAt(ename, quota) else 0;
+        if (window_opens_ms > slot_ms and window_opens_ms - now_ms > 5_000) {
+            return .{ .skip_cooldown = .{
+                .remaining_sec = @divTrunc(window_opens_ms - now_ms + 999, 1000),
+                .consecutive_blocks = 0,
+            } };
         }
-
-        const min_gap = minIntervalMs(engine);
-        if (last_ms > 0 and now_ms < last_ms + min_gap) {
-            return .{ .wait_ms = @intCast((last_ms + min_gap) - now_ms) };
-        }
-
-        return .proceed;
+        const wait_ms = @max(slot_ms, window_opens_ms) - now_ms;
+        return if (wait_ms > 0) .{ .wait_ms = @intCast(wait_ms) } else .proceed;
     }
 
-    fn checkWindowQuota(self: *GuardDb, ename: []const u8, quota: WindowQuota, now_ms: i64) ?GuardDecision {
-        const sql = "SELECT COUNT(*), MIN(ts_ms) FROM engine_hits WHERE engine = ?1 AND ts_ms > ?2;";
+    /// When the oldest of the last `max_requests` bookings leaves the window. 0 when there are fewer.
+    fn windowOpensAt(self: *GuardDb, ename: []const u8, quota: WindowQuota) i64 {
+        const sql = "SELECT ts_ms FROM engine_hits WHERE engine = ?1 ORDER BY ts_ms DESC LIMIT 1 OFFSET ?2;";
         var stmt: ?*c.Stmt = null;
-        if (c.sqlite3_prepare_v2(self.db, sql.ptr, @intCast(sql.len), &stmt, null) != c.OK or stmt == null) {
-            return null;
-        }
+        if (c.sqlite3_prepare_v2(self.db, sql.ptr, @intCast(sql.len), &stmt, null) != c.OK or stmt == null) return 0;
         defer _ = c.sqlite3_finalize(stmt);
-
-        const cutoff = now_ms - quota.window_ms;
         _ = c.sqlite3_bind_text64(stmt.?, 1, ename.ptr, ename.len, null, c.UTF8);
-        _ = c.sqlite3_bind_int64(stmt.?, 2, cutoff);
-        if (c.sqlite3_step(stmt.?) != c.ROW) return null;
-
-        const cnt = c.sqlite3_column_int64(stmt.?, 0);
-        if (cnt < quota.max_requests) return null;
-
-        const oldest_ms = c.sqlite3_column_int64(stmt.?, 1);
-        const remaining_ms = (oldest_ms + quota.window_ms) - now_ms;
-        if (remaining_ms <= 0) return null;
-        // Short wait (<=5s): wait briefly; longer window pause: skip gracefully without blocking the search.
-        if (remaining_ms <= 5_000) {
-            return .{ .wait_ms = @intCast(remaining_ms) };
-        }
-        return .{ .skip_cooldown = .{
-            .remaining_sec = @max(@divTrunc(remaining_ms + 999, 1000), 1),
-            .consecutive_blocks = 0,
-        } };
+        _ = c.sqlite3_bind_int64(stmt.?, 2, quota.max_requests - 1);
+        if (c.sqlite3_step(stmt.?) != c.ROW) return 0;
+        return c.sqlite3_column_int64(stmt.?, 0) + quota.window_ms;
     }
 
     fn recordHit(self: *GuardDb, ename: []const u8, now_ms: i64, window_ms: i64) void {
@@ -825,14 +812,14 @@ test "searches at the same time get separate slots, and a refused one takes none
     defer db.close();
 
     // Nothing has answered yet, so only the bookings can keep these apart.
-    try t.expectEqual(GuardDecision.proceed, db.reserve(.yahoo_jp, 100, 100_000, 3_000));
-    try t.expectEqual(GuardDecision{ .wait_ms = 1_000 }, db.reserve(.yahoo_jp, 100, 100_000, 3_000));
-    try t.expectEqual(GuardDecision{ .wait_ms = 2_000 }, db.reserve(.yahoo_jp, 100, 100_000, 3_000));
-    try t.expectEqual(GuardDecision{ .skip_spacing = 3_000 }, db.reserve(.yahoo_jp, 100, 100_000, 1_200));
+    try t.expectEqual(GuardDecision.proceed, db.reserve(.wikipedia, 100, 100_000, 3_000));
+    try t.expectEqual(GuardDecision{ .wait_ms = 1_000 }, db.reserve(.wikipedia, 100, 100_000, 3_000));
+    try t.expectEqual(GuardDecision{ .wait_ms = 2_000 }, db.reserve(.wikipedia, 100, 100_000, 3_000));
+    try t.expectEqual(GuardDecision{ .skip_spacing = 3_000 }, db.reserve(.wikipedia, 100, 100_000, 1_200));
 
     // The first answer arrives before the later slots and must not free them.
-    db.recordOutcome(.yahoo_jp, .{ .ok = .{ .results = &.{}, .elapsed_ms = 500 } }, 100, 100_500, 0);
-    try t.expectEqual(GuardDecision{ .wait_ms = 2_500 }, db.reserve(.yahoo_jp, 100, 100_500, 3_000));
+    db.recordOutcome(.wikipedia, .{ .ok = .{ .results = &.{}, .elapsed_ms = 500 } }, 100, 100_500, 0);
+    try t.expectEqual(GuardDecision{ .wait_ms = 2_500 }, db.reserve(.wikipedia, 100, 100_500, 3_000));
 }
 
 test "a late answer does not end a cooldown" {
@@ -850,7 +837,7 @@ test "threads sharing one connection never book the same slot" {
     defer db.close();
     const Booker = struct {
         fn run(shared: *GuardDb, waits: *u64) void {
-            waits.* = switch (shared.reserve(.yahoo_jp, 100, 100_000, 60_000)) {
+            waits.* = switch (shared.reserve(.wikipedia, 100, 100_000, 60_000)) {
                 .proceed => 0,
                 .wait_ms => |w| w,
                 else => std.math.maxInt(u64),
@@ -863,6 +850,17 @@ test "threads sharing one connection never book the same slot" {
     for (threads) |thread| thread.join();
     std.mem.sort(u64, &waits, {}, std.sort.asc(u64));
     for (waits, 0..) |wait, i| try t.expectEqual(@as(u64, i * 1_000), wait);
+}
+
+test "a few searches at once go out together, and the window holds back the rest" {
+    var db = try GuardDb.openInMemory();
+    defer db.close();
+    const expected = [_]u64{ 300, 600, 900, 1_200, 5_000, 5_300, 5_600, 5_900, 6_200 };
+    try std.testing.expectEqual(GuardDecision.proceed, db.reserve(.yahoo_jp, 100, 100_000, 60_000));
+    for (expected) |wait| {
+        try std.testing.expectEqual(GuardDecision{ .wait_ms = wait }, db.reserve(.yahoo_jp, 100, 100_000, 60_000));
+    }
+    try std.testing.expect(db.reserve(.yahoo_jp, 100, 100_000, 60_000) == .skip_cooldown);
 }
 
 test "cached results own their strings" {

@@ -431,6 +431,21 @@ fn sameTitle(a: []const u8, b: []const u8) bool {
     return n >= 12 and std.ascii.eqlIgnoreCase(x[0..n], y[0..n]);
 }
 
+/// Each engine quotes another part of the page, and together they often answer the question already.
+/// Text that is there already is not repeated.
+fn joinSnippets(arena: std.mem.Allocator, a: []const u8, b: []const u8) ![]const u8 {
+    if (b.len == 0) return a;
+    if (a.len == 0) return b;
+    const longer, const shorter = if (a.len >= b.len) .{ a, b } else .{ b, a };
+    // Engines cut the same sentence at different places, so compare a piece from the middle.
+    const third = shorter.len / 3;
+    if (std.mem.indexOf(u8, longer, shorter[third .. third + @min(third, 24)]) != null) return longer;
+    if (a.len + b.len > max_snippet_bytes) return longer;
+    return std.fmt.allocPrint(arena, "{s} … {s}", .{ a, b });
+}
+
+const max_snippet_bytes = 900;
+
 /// Merges the results of all engines into pages, most relevant first.
 fn fuse(arena: std.mem.Allocator, raw_items: []const types.RawResult, req: types.SearchRequest) ![]Page {
     var pages: std.ArrayList(Page) = .empty;
@@ -462,7 +477,7 @@ fn fuse(arena: std.mem.Allocator, raw_items: []const types.RawResult, req: types
         slot.value_ptr.* = index;
 
         const page = &pages.items[index];
-        if (item.content.len > page.content.len) page.content = item.content;
+        page.content = try joinSnippets(arena, page.content, item.content);
         if (page.published_date == null) page.published_date = item.published_date;
         if (std.mem.indexOfScalar(types.EngineId, page.engines.items, item.engine) != null) continue;
         try page.engines.append(arena, item.engine);
@@ -570,6 +585,16 @@ test "primary sources come before articles about them" {
     defer out.deinit();
     try t.expectEqualStrings("nginx.org", out.items[0].domain);
     try t.expectEqualStrings("unrelated.example", out.items[2].domain);
+}
+
+test "snippets of several engines are joined once" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const eq = std.testing.expectEqualStrings;
+    try eq("VACUUM reclaims storage. … FULL rewrites the table.", try joinSnippets(a, "VACUUM reclaims storage.", "FULL rewrites the table."));
+    try eq("VACUUM reclaims storage occupied by dead tuples.", try joinSnippets(a, "VACUUM reclaims storage occupied by dead", "VACUUM reclaims storage occupied by dead tuples."));
+    try eq("only", try joinSnippets(a, "", "only"));
 }
 
 test "one arXiv paper is one page, whatever its address" {
