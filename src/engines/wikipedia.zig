@@ -105,7 +105,8 @@ fn fetchWiki(
     };
 
     if (parsed.value.@"error") |api_err| {
-        return .{ .err = .{ .engine = .wikipedia, .kind = .parser_broken, .detail = api_err.code, .http_status = resp.status, .elapsed_ms = resp.elapsed_ms } };
+        const busy = std.mem.indexOf(u8, api_err.code, "busy") != null or std.mem.eql(u8, api_err.code, "ratelimited");
+        return .{ .err = .{ .engine = .wikipedia, .kind = if (busy) .rate_limited else .parser_broken, .detail = api_err.code, .http_status = resp.status, .elapsed_ms = resp.elapsed_ms } };
     }
 
     const items = if (parsed.value.query) |q| q.search else &.{};

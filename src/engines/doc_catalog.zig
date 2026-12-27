@@ -60,7 +60,7 @@ const catalog = [_]CatalogEntry{
         .keywords = &.{ "go", "channel", "context", "module", "docs" },
     },
     .{
-        .url = "https://en.cppreference.com/w/",
+        .url = "https://en.cppreference.com/",
         .title = "cppreference.com — C and C++ Standard Library Reference",
         .content = "Comprehensive C and C++ standard library reference covering atomics, memory order, concurrency, and templates.",
         .anchors = &.{ "c++", "cppreference", "std::atomic", "spsc" },
@@ -176,7 +176,7 @@ const catalog = [_]CatalogEntry{
         .keywords = &.{ "mcp", "stdio", "transport", "json-rpc", "tools", "specification", "protocol" },
     },
     .{
-        .url = "https://pytorch.org/docs/stable/",
+        .url = "https://docs.pytorch.org/docs/stable/",
         .title = "PyTorch Official Documentation (pytorch.org)",
         .content = "Official PyTorch API reference for torch.nn, autograd, torch.compile, distributed training, and CUDA tensors.",
         .anchors = &.{"pytorch"},
