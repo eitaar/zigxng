@@ -291,7 +291,8 @@ const WorkerSlot = struct {
             if (self.batch.deadline.leftMs() > min_retry_ms) {
                 db.countRequest(self.engine, nowWall(self.io).ms);
                 const second = self.request(alloc, req_local, t0.sec);
-                if (wasRefused(second)) _ = db.changeIdentity(self.engine, req_local.identity);
+                // 2 回目が 429 なら、名乗りは替えない。替えると次の検索が 3 つ目の身元から始まる。
+                if (wasBlocked(second)) _ = db.changeIdentity(self.engine, req_local.identity);
                 // A network error says less about the engine than the refusal before it.
                 if (second == .ok or wasRefused(second) or second.err.kind == .empty) res = second;
             }
