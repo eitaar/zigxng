@@ -167,6 +167,10 @@ const max_spacing_ms = 600;
 /// Less time than this is not enough for a second request.
 const min_retry_ms = 300;
 
+fn wasBlocked(outcome: types.EngineOutcome) bool {
+    return outcome == .err and outcome.err.kind == .blocked;
+}
+
 fn wasRefused(outcome: types.EngineOutcome) bool {
     return outcome == .err and (outcome.err.kind == .blocked or outcome.err.kind == .rate_limited);
 }
@@ -278,9 +282,10 @@ const WorkerSlot = struct {
             req_local.identity = db.identityFor(self.engine);
         };
         var res = self.request(alloc, req_local, t0.sec);
-        if (self.guard_db) |db| if (self.engine.servesBrowsers() and wasRefused(res)) {
-            // The site did not like the browser, or has seen enough of it. Ask once more as another one, with a new
-            // connection and without the old cookies.
+        // 429 は回線の混み具合なので、名乗りも Cookie も替えない。替えるのは遮断されたときだけ。
+        if (self.guard_db) |db| if (self.engine.servesBrowsers() and wasBlocked(res)) {
+            // The site did not like the browser. Ask once more as another one, with a new connection and without the
+            // old cookies.
             db.forgetSession(self.engine);
             req_local.identity = db.changeIdentity(self.engine, req_local.identity);
             if (self.batch.deadline.leftMs() > min_retry_ms) {
