@@ -2,6 +2,13 @@
 
 All notable changes to ZigXNG. The reasons for them are in `docs/DECISIONS.md`.
 
+## 0.1.1 (2026-12-28)
+
+### Care for the engines
+- An engine that answers HTTP 429 is left alone for a while and then asked again as the same browser, with the same cookies. Before, it was asked again at once as another browser, without the cookies.
+- Only a block (HTTP 403 or a challenge page) drops the cookies and changes the browser. The engine is then asked once more. If that second request gets HTTP 429, the browser is not changed again.
+- Yahoo! JAPAN is asked at most 60 times in 5 minutes, instead of 10 times in 10 seconds. It had answered HTTP 429 after about 90 requests in 6 minutes, which the old limit allowed.
+
 ## 0.1.0 (2026-12-28)
 
 The first version of ZigXNG. The measured results are in `docs/BENCHMARK.md`.
