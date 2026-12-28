@@ -602,5 +602,307 @@
    "query": "視覚トランスフォーマー ViT 論文 an image is worth 16x16 words",
    "answer": "(arxiv\\.org/.*2010\\.11929|openreview\\.net/.*YicbFdNTTy|github\\.com/google-research/vision_transformer)"
   }
+ ],
+ "C": [
+  {
+   "group": "tech-en",
+   "query": "postgres logical replication slot wal retention",
+   "answer": "postgresql\\.org/docs/[^/]+/(logical-replication|logicaldecoding|runtime-config-replication|warm-standby|view-pg-replication)"
+  },
+  {
+   "group": "tech-en",
+   "query": "git bisect run script exit code 125",
+   "answer": "(git-scm\\.com/docs/git-bisect|kernel\\.org/.*git-bisect|man7\\.org/.*git-bisect)"
+  },
+  {
+   "group": "tech-en",
+   "query": "python contextlib contextmanager decorator",
+   "answer": "docs\\.python\\.org/.*library/contextlib"
+  },
+  {
+   "group": "tech-en",
+   "query": "kubernetes horizontal pod autoscaler custom metrics",
+   "answer": "kubernetes\\.io/docs/(tasks/run-application/horizontal-pod|concepts/workloads/autoscaling)"
+  },
+  {
+   "group": "tech-en",
+   "query": "rust cow borrowed owned when to use",
+   "answer": "doc\\.rust-lang\\.org/.*borrow"
+  },
+  {
+   "group": "tech-en",
+   "query": "nginx proxy_pass trailing slash behavior",
+   "answer": "nginx\\.org/.*(ngx_http_proxy_module|beginners_guide)|docs\\.nginx\\.com/.*reverse-proxy"
+  },
+  {
+   "group": "tech-en",
+   "query": "sqlite partial index where clause",
+   "answer": "sqlite\\.org/(partialindex|lang_createindex)"
+  },
+  {
+   "group": "tech-en",
+   "query": "typescript discriminated unions narrowing",
+   "answer": "typescriptlang\\.org/docs/handbook"
+  },
+  {
+   "group": "tech-en",
+   "query": "go errors.Is errors.As wrapping",
+   "answer": "(pkg\\.go\\.dev/errors|go\\.dev/(blog/go1\\.13-errors|blog/error|pkg/errors))"
+  },
+  {
+   "group": "tech-en",
+   "query": "css has selector parent",
+   "answer": "developer\\.mozilla\\.org/.*(:has|_has|%3Ahas)"
+  },
+  {
+   "group": "tech-en",
+   "query": "docker multi-stage build copy from",
+   "answer": "docs\\.docker\\.com/.*(multi-stage|multistage|dockerfile)"
+  },
+  {
+   "group": "tech-en",
+   "query": "uv python package manager lockfile",
+   "answer": "(docs\\.astral\\.sh/uv|github\\.com/astral-sh/uv)"
+  },
+  {
+   "group": "tech-en",
+   "query": "http caching stale-while-revalidate",
+   "answer": "(developer\\.mozilla\\.org/.*(Cache-Control|Caching)|rfc-editor\\.org/.*5861|datatracker\\.ietf\\.org/.*5861|web\\.dev/.*stale-while-revalidate)"
+  },
+  {
+   "group": "tech-en",
+   "query": "opentelemetry collector tail sampling processor",
+   "answer": "(opentelemetry\\.io/|github\\.com/open-telemetry)"
+  },
+  {
+   "group": "tech-ja",
+   "query": "PostgreSQL 実行計画 EXPLAIN 見方",
+   "answer": "postgresql\\.(jp|org)/.*(using-explain|sql-explain)"
+  },
+  {
+   "group": "tech-ja",
+   "query": "Python リスト内包表記 書き方",
+   "answer": "docs\\.python\\.org/.*(datastructures|expressions|functional)"
+  },
+  {
+   "group": "tech-ja",
+   "query": "JavaScript 分割代入 オブジェクト",
+   "answer": "developer\\.mozilla\\.org/.*(Destructuring|ructuring)"
+  },
+  {
+   "group": "tech-ja",
+   "query": "Kubernetes Ingress 設定 例",
+   "answer": "kubernetes\\.io/.*ingress"
+  },
+  {
+   "group": "tech-ja",
+   "query": "Git サブモジュール 追加 更新",
+   "answer": "git-scm\\.com/(book/.*(submodules|%E3%82%B5%E3%83%96|サブモジュール)|docs/git-submodule)"
+  },
+  {
+   "group": "tech-ja",
+   "query": "Go ゴルーチン チャネル 並行処理",
+   "answer": "(go\\.dev/tour|go-tour-jp|go\\.dev/doc/effective_go)"
+  },
+  {
+   "group": "tech-ja",
+   "query": "Dockerfile ベストプラクティス レイヤー 削減",
+   "answer": "docs\\.docker\\.(com|jp)/"
+  },
+  {
+   "group": "tech-ja",
+   "query": "Android Jetpack Compose 状態 ホイスティング",
+   "answer": "developer\\.android\\.com/.*(state|compose)"
+  },
+  {
+   "group": "ja",
+   "query": "住宅ローン控除 適用要件 必要書類",
+   "answer": "(nta\\.go\\.jp|mlit\\.go\\.jp)/"
+  },
+  {
+   "group": "ja",
+   "query": "児童手当 支給額 第3子",
+   "answer": "(cfa\\.go\\.jp|gov-online\\.go\\.jp|mhlw\\.go\\.jp)"
+  },
+  {
+   "group": "ja",
+   "query": "雇用保険 教育訓練給付金 対象講座",
+   "answer": "(mhlw\\.go\\.jp|hellowork\\.mhlw\\.go\\.jp)"
+  },
+  {
+   "group": "ja",
+   "query": "後期高齢者医療制度 窓口負担 2割 対象",
+   "answer": "(mhlw\\.go\\.jp|gov-online\\.go\\.jp|kouikirengo|kouiki)"
+  },
+  {
+   "group": "ja",
+   "query": "障害年金 請求 必要書類",
+   "answer": "nenkin\\.go\\.jp"
+  },
+  {
+   "group": "ja",
+   "query": "帰化 申請 条件 法務局",
+   "answer": "moj\\.go\\.jp"
+  },
+  {
+   "group": "ja",
+   "query": "熱中症警戒アラート 発表基準",
+   "answer": "(wbgt\\.env\\.go\\.jp|env\\.go\\.jp|jma\\.go\\.jp)"
+  },
+  {
+   "group": "ja",
+   "query": "食品表示 アレルゲン 特定原材料 8品目",
+   "answer": "caa\\.go\\.jp"
+  },
+  {
+   "group": "ja",
+   "query": "自転車 青切符 反則金 一覧",
+   "answer": "(npa\\.go\\.jp|gov-online\\.go\\.jp|keishicho\\.metro\\.tokyo|police\\.pref|\\.police\\.)"
+  },
+  {
+   "group": "ja",
+   "query": "個人情報保護法 漏えい 報告義務 期限",
+   "answer": "ppc\\.go\\.jp"
+  },
+  {
+   "group": "region",
+   "query": "新潟市 ごみ 分別 出し方 プラマーク",
+   "answer": "city\\.niigata\\.lg\\.jp"
+  },
+  {
+   "group": "region",
+   "query": "熊本城 入園料 開園時間",
+   "answer": "(castle\\.kumamoto-guide\\.jp|kumamoto-guide\\.jp|city\\.kumamoto\\.jp)"
+  },
+  {
+   "group": "region",
+   "query": "静岡市 粗大ごみ 予約 手数料",
+   "answer": "city\\.shizuoka\\.lg\\.jp"
+  },
+  {
+   "group": "region",
+   "query": "杉並区 住民票 郵送 請求",
+   "answer": "city\\.suginami\\.tokyo\\.jp"
+  },
+  {
+   "group": "region",
+   "query": "金沢21世紀美術館 休館日 観覧料",
+   "answer": "kanazawa21\\.jp"
+  },
+  {
+   "group": "region",
+   "query": "札幌市営地下鉄 1日乗車券 ドニチカキップ",
+   "answer": "(city\\.sapporo\\.jp|stsp\\.or\\.jp)"
+  },
+  {
+   "group": "en",
+   "query": "schengen 90/180 day rule calculator",
+   "answer": "(home-affairs\\.ec\\.europa\\.eu|ec\\.europa\\.eu|europa\\.eu)"
+  },
+  {
+   "group": "en",
+   "query": "NHS high blood pressure normal range",
+   "answer": "nhs\\.uk"
+  },
+  {
+   "group": "en",
+   "query": "social security full retirement age chart",
+   "answer": "ssa\\.gov"
+  },
+  {
+   "group": "en",
+   "query": "how do vaccines work immune system",
+   "answer": "(who\\.int|cdc\\.gov|nih\\.gov|en\\.wikipedia\\.org/wiki/Vaccin|nhs\\.uk|chop\\.edu|historyofvaccines\\.org)"
+  },
+  {
+   "group": "en",
+   "query": "what is dark matter evidence",
+   "answer": "(nasa\\.gov|en\\.wikipedia\\.org/wiki/Dark_matter|home\\.cern|cern\\.ch|esa\\.int)"
+  },
+  {
+   "group": "en",
+   "query": "causes of the French Revolution",
+   "answer": "(en\\.wikipedia\\.org/wiki/(Causes_of_the_)?French_Revolution|britannica\\.com)"
+  },
+  {
+   "group": "en",
+   "query": "GDPR article 17 right to erasure",
+   "answer": "(gdpr-info\\.eu/art-17|eur-lex\\.europa\\.eu|ico\\.org\\.uk|gdpr\\.eu)"
+  },
+  {
+   "group": "en",
+   "query": "plate tectonics theory explained",
+   "answer": "(usgs\\.gov|en\\.wikipedia\\.org/wiki/Plate_tectonics|noaa\\.gov|britannica\\.com|nationalgeographic\\.(org|com))"
+  },
+  {
+   "group": "paper",
+   "query": "flash attention fast and memory-efficient exact attention",
+   "answer": "(arxiv\\.org/.*2205\\.14135|openreview\\.net/|neurips\\.cc/|nips\\.cc/|github\\.com/(HazyResearch|Dao-AILab))"
+  },
+  {
+   "group": "paper",
+   "query": "retrieval-augmented generation for knowledge-intensive NLP tasks",
+   "answer": "(arxiv\\.org/.*2005\\.11401|neurips\\.cc/|nips\\.cc/|openreview\\.net/)"
+  },
+  {
+   "group": "paper",
+   "query": "dynamo amazon highly available key-value store paper",
+   "answer": "(allthingsdistributed\\.com|amazon\\.science|dl\\.acm\\.org|cs\\.cornell\\.edu|assets\\.amazon\\.science)"
+  },
+  {
+   "group": "paper",
+   "query": "segment anything promptable segmentation",
+   "answer": "(arxiv\\.org/.*2304\\.02643|segment-anything\\.com|github\\.com/facebookresearch|openaccess\\.thecvf\\.com|ai\\.meta\\.com)"
+  },
+  {
+   "group": "paper",
+   "query": "observation of gravitational waves from a binary black hole merger",
+   "answer": "(journals\\.aps\\.org|arxiv\\.org/.*1602\\.03837|ligo\\.(org|caltech\\.edu)|dcc\\.ligo\\.org|pubmed)"
+  },
+  {
+   "group": "paper",
+   "query": "BERT 事前学習 双方向 Transformer 論文",
+   "answer": "(arxiv\\.org/.*1810\\.04805|aclanthology\\.org|aclweb\\.org)"
+  },
+  {
+   "group": "long-en",
+   "query": "how to limit number of concurrent requests with asyncio semaphore in python httpx client",
+   "answer": "(docs\\.python\\.org/.*asyncio-sync|python-httpx\\.org|github\\.com/encode/httpx|stackoverflow\\.com/questions)"
+  },
+  {
+   "group": "long-en",
+   "query": "difference between SELECT FOR UPDATE and SKIP LOCKED in postgres for building a job queue",
+   "answer": "(postgresql\\.org/docs/.*(sql-select|explicit-locking)|crunchydata\\.com|inferable\\.ai|2ndquadrant\\.com|enterprisedb\\.com)"
+  },
+  {
+   "group": "long-en",
+   "query": "linux cgroup v2 memory.high versus memory.max throttling behavior kernel documentation",
+   "answer": "(kernel\\.org/.*cgroup|facebookmicrosites\\.github\\.io/cgroup2)"
+  },
+  {
+   "group": "long-en",
+   "query": "how does the raft consensus algorithm handle leader election when network partition happens",
+   "answer": "(raft\\.github\\.io|en\\.wikipedia\\.org/wiki/Raft|thesecretlivesofdata\\.com|web\\.stanford\\.edu|usenix\\.org|etcd\\.io)"
+  },
+  {
+   "group": "long-en",
+   "query": "does quantizing large language models to 4 bit hurt accuracy GPTQ AWQ comparison benchmark",
+   "answer": "(arxiv\\.org/|huggingface\\.co/|github\\.com/|openreview\\.net/|aclanthology\\.org)"
+  },
+  {
+   "group": "long-en",
+   "query": "chrome devtools protocol intercept network request modify response headers Fetch domain",
+   "answer": "chromedevtools\\.github\\.io/devtools-protocol"
+  },
+  {
+   "group": "long-en",
+   "query": "which countries have the highest renewable electricity share in 2025 statistics report",
+   "answer": "(iea\\.org|irena\\.org|ember-(climate|energy)\\.org|ourworldindata\\.org|en\\.wikipedia\\.org/wiki/.*[Rr]enewable|eia\\.gov)"
+  },
+  {
+   "group": "long-en",
+   "query": "side effects and long term safety of semaglutide for weight loss clinical trial results",
+   "answer": "(nejm\\.org|nih\\.gov|fda\\.gov|nature\\.com|thelancet\\.com|jamanetwork\\.com|novonordisk|ema\\.europa\\.eu|bmj\\.com)"
+  }
  ]
 }

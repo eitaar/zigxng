@@ -15,18 +15,19 @@ ZigXNG は、端末で調べものをする人と AI エージェントのため
 
 ## 測った結果
 
-順位の調整に使っていない 60 問を、2026-12-27 に一度だけ出して比べました。
+ZigXNG v0.1.0 と RustXNG 1.6.1 に、2026-12-28 に同じ質問を出して比べました。どの質問も、ZigXNG の調整には使っていません。「full+5」は、1.0.0 の `full` にあった 5 つの検索先を、いまの `full` に戻した構成です。
 
-| | ZigXNG | RustXNG 1.0.0 |
-|---|---|---|
-| 正解のページが 1 位 | **47 問** | 29 問 |
-| 正解のページが上位 5 件 | **55 問** | 43 問 |
-| 応答時間の中央値 | **0.90 秒** | 1.20 秒 |
-| いちばん遅い応答 | 2.15 秒 | **1.64 秒** |
-| メモリの最大 | **39 MiB** | 67 MiB |
-| 抜粋の長さの中央値 | 133 字 | **265 字** |
+| | ZigXNG | RustXNG full+5 | RustXNG full |
+|---|---|---|---|
+| 正解のページが 1 位（120 問） | **98 問** | 66 問 | 48 問 |
+| 正解のページが上位 5 件（120 問） | **109 問** | 93 問 | 61 問 |
+| 正解のページが上位 5 件（日本語の文章で書いた 58 問） | 1 問 | **14 問** | 0 問 |
+| 応答時間の中央値 | **0.70 秒** | 0.88 秒 | 0.88 秒 |
+| 応答時間の 95 パーセンタイル | **0.90 秒** | 2.20 秒 | 2.42 秒 |
+| メモリの最大 | 51 MiB | 96 MiB | **42 MiB** |
+| 抜粋の長さの中央値 | 141 字 | **299 字** | 154 字 |
 
-遅い応答は、Yahoo! JAPAN に断られて休んでいる間のものです。測り方、ほかの数字、外した質問は [docs/BENCHMARK.md](docs/BENCHMARK.md) にあります。
+応答時間と抜粋の長さは、120 問の値です。「Rustで大きくなったプロジェクトを複数のライブラリに分けたい」のような文章の質問は苦手です。製品名と要点の語を並べて渡してください。測り方、ほかの数字、比べ方の限界は [docs/BENCHMARK.md](docs/BENCHMARK.md) にあります。
 
 ## 使い始める
 
@@ -34,16 +35,16 @@ ZigXNG は、端末で調べものをする人と AI エージェントのため
 
 | OS | ファイル |
 |---|---|
-| Linux x86_64、glibc 2.17 以降 | `zigxng-v0.1.0-linux-x86_64.tar.gz` |
-| macOS 13 以降、Apple シリコン | `zigxng-v0.1.0-macos-arm64.tar.gz` |
-| macOS 13 以降、Intel | `zigxng-v0.1.0-macos-x86_64.tar.gz` |
-| Windows 10 以降、x86_64 | `zigxng-v0.1.0-windows-x86_64.zip` |
+| Linux x86_64、glibc 2.17 以降 | `zigxng-v0.1.1-linux-x86_64.tar.gz` |
+| macOS 13 以降、Apple シリコン | `zigxng-v0.1.1-macos-arm64.tar.gz` |
+| macOS 13 以降、Intel | `zigxng-v0.1.1-macos-x86_64.tar.gz` |
+| Windows 10 以降、x86_64 | `zigxng-v0.1.1-windows-x86_64.zip` |
 
 Linux と macOS では、次のように使います。
 
 ```sh
-tar xzf zigxng-v0.1.0-linux-x86_64.tar.gz
-./zigxng-v0.1.0-linux-x86_64/zigxng search "確定申告 医療費控除" --text
+tar xzf zigxng-v0.1.1-linux-x86_64.tar.gz
+./zigxng-v0.1.1-linux-x86_64/zigxng search "確定申告 医療費控除" --text
 ```
 
 Windows では zip を展開し、`zigxng.exe` と `libcurl-impersonate.dll` を同じフォルダに置いたまま使います。ファイルのハッシュは、リリースのページの `SHA256SUMS` にあります。

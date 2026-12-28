@@ -15,18 +15,19 @@ ZigXNG is a metasearch command for people and AI agents who look things up from 
 
 ## Results
 
-Sixty questions that played no part in tuning, asked once on 2026-12-27:
+ZigXNG v0.1.0 and RustXNG 1.6.1 were asked the same questions on 2026-12-28. None of them played a part in tuning ZigXNG. "full+5" is the `full` profile with five search engines turned back on that it had in version 1.0.0.
 
-| | ZigXNG | RustXNG 1.0.0 |
-|---|---|---|
-| The right page is first | **47 of 60** | 29 of 60 |
-| The right page is in the top 5 | **55 of 60** | 43 of 60 |
-| Median answer time | **0.90 s** | 1.20 s |
-| Slowest answer | 2.15 s | **1.64 s** |
-| Peak memory | **39 MiB** | 67 MiB |
-| Median excerpt length | 133 characters | **265 characters** |
+| | ZigXNG | RustXNG full+5 | RustXNG full |
+|---|---|---|---|
+| The right page is first (120 questions) | **98** | 66 | 48 |
+| The right page is in the top 5 (120 questions) | **109** | 93 | 61 |
+| The right page is in the top 5 (58 questions written as Japanese sentences) | 1 | **14** | 0 |
+| Median answer time | **0.70 s** | 0.88 s | 0.88 s |
+| 95th percentile | **0.90 s** | 2.20 s | 2.42 s |
+| Peak memory | 51 MiB | 96 MiB | **42 MiB** |
+| Median excerpt length | 141 characters | **299 characters** | 154 characters |
 
-The slow answers came after Yahoo! JAPAN had refused a request and was being left alone. The method, the other numbers and the misses are in [docs/BENCHMARK.md](docs/BENCHMARK.md) (Japanese).
+The answer times and excerpts are from the 120 questions. ZigXNG does poorly on whole Japanese sentences such as "I want to split a large Rust project into several libraries". Give it the product name and the key words instead. The method, the other numbers and the limits of the comparison are in [docs/BENCHMARK.md](docs/BENCHMARK.md) (Japanese).
 
 ## Quick start
 
@@ -34,16 +35,16 @@ Download the archive for your system from the [releases page](https://github.com
 
 | System | Archive |
 |---|---|
-| Linux x86_64, glibc 2.17 or later | `zigxng-v0.1.0-linux-x86_64.tar.gz` |
-| macOS 13 or later, Apple silicon | `zigxng-v0.1.0-macos-arm64.tar.gz` |
-| macOS 13 or later, Intel | `zigxng-v0.1.0-macos-x86_64.tar.gz` |
-| Windows 10 or later, x86_64 | `zigxng-v0.1.0-windows-x86_64.zip` |
+| Linux x86_64, glibc 2.17 or later | `zigxng-v0.1.1-linux-x86_64.tar.gz` |
+| macOS 13 or later, Apple silicon | `zigxng-v0.1.1-macos-arm64.tar.gz` |
+| macOS 13 or later, Intel | `zigxng-v0.1.1-macos-x86_64.tar.gz` |
+| Windows 10 or later, x86_64 | `zigxng-v0.1.1-windows-x86_64.zip` |
 
 On Linux and macOS:
 
 ```sh
-tar xzf zigxng-v0.1.0-linux-x86_64.tar.gz
-./zigxng-v0.1.0-linux-x86_64/zigxng search "sqlite wal checkpoint" --text
+tar xzf zigxng-v0.1.1-linux-x86_64.tar.gz
+./zigxng-v0.1.1-linux-x86_64/zigxng search "sqlite wal checkpoint" --text
 ```
 
 On Windows, unpack the zip and keep `zigxng.exe` and `libcurl-impersonate.dll` in the same folder. `SHA256SUMS` on the releases page holds the checksums.
