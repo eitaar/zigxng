@@ -35,16 +35,16 @@ ZigXNG v0.1.0 と RustXNG 1.6.1 に、2026-12-28 に同じ質問を出して比�
 
 | OS | ファイル |
 |---|---|
-| Linux x86_64、glibc 2.17 以降 | `zigxng-v0.1.0-linux-x86_64.tar.gz` |
-| macOS 13 以降、Apple シリコン | `zigxng-v0.1.0-macos-arm64.tar.gz` |
-| macOS 13 以降、Intel | `zigxng-v0.1.0-macos-x86_64.tar.gz` |
-| Windows 10 以降、x86_64 | `zigxng-v0.1.0-windows-x86_64.zip` |
+| Linux x86_64、glibc 2.17 以降 | `zigxng-v0.1.1-linux-x86_64.tar.gz` |
+| macOS 13 以降、Apple シリコン | `zigxng-v0.1.1-macos-arm64.tar.gz` |
+| macOS 13 以降、Intel | `zigxng-v0.1.1-macos-x86_64.tar.gz` |
+| Windows 10 以降、x86_64 | `zigxng-v0.1.1-windows-x86_64.zip` |
 
 Linux と macOS では、次のように使います。
 
 ```sh
-tar xzf zigxng-v0.1.0-linux-x86_64.tar.gz
-./zigxng-v0.1.0-linux-x86_64/zigxng search "確定申告 医療費控除" --text
+tar xzf zigxng-v0.1.1-linux-x86_64.tar.gz
+./zigxng-v0.1.1-linux-x86_64/zigxng search "確定申告 医療費控除" --text
 ```
 
 Windows では zip を展開し、`zigxng.exe` と `libcurl-impersonate.dll` を同じフォルダに置いたまま使います。ファイルのハッシュは、リリースのページの `SHA256SUMS` にあります。

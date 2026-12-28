@@ -6,9 +6,9 @@ interface Props { lang: Lang }
 const { lang } = Astro.props;
 const t = copy[lang].build;
 /** 配布物で動くと確かめた手順だけを書く。 */
-const archive = 'zigxng-v0.1.0-linux-x86_64';
+const archive = 'zigxng-v0.1.1-linux-x86_64';
 const commands = [
-  `curl -LO ${site.repo}/releases/download/v0.1.0/${archive}.tar.gz`,
+  `curl -LO ${site.repo}/releases/download/v0.1.1/${archive}.tar.gz`,
   `tar xzf ${archive}.tar.gz\ncd ${archive}`,
   './zigxng search "sqlite write-ahead logging" --format text',
 ];

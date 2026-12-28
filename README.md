@@ -35,16 +35,16 @@ Download the archive for your system from the [releases page](https://github.com
 
 | System | Archive |
 |---|---|
-| Linux x86_64, glibc 2.17 or later | `zigxng-v0.1.0-linux-x86_64.tar.gz` |
-| macOS 13 or later, Apple silicon | `zigxng-v0.1.0-macos-arm64.tar.gz` |
-| macOS 13 or later, Intel | `zigxng-v0.1.0-macos-x86_64.tar.gz` |
-| Windows 10 or later, x86_64 | `zigxng-v0.1.0-windows-x86_64.zip` |
+| Linux x86_64, glibc 2.17 or later | `zigxng-v0.1.1-linux-x86_64.tar.gz` |
+| macOS 13 or later, Apple silicon | `zigxng-v0.1.1-macos-arm64.tar.gz` |
+| macOS 13 or later, Intel | `zigxng-v0.1.1-macos-x86_64.tar.gz` |
+| Windows 10 or later, x86_64 | `zigxng-v0.1.1-windows-x86_64.zip` |
 
 On Linux and macOS:
 
 ```sh
-tar xzf zigxng-v0.1.0-linux-x86_64.tar.gz
-./zigxng-v0.1.0-linux-x86_64/zigxng search "sqlite wal checkpoint" --text
+tar xzf zigxng-v0.1.1-linux-x86_64.tar.gz
+./zigxng-v0.1.1-linux-x86_64/zigxng search "sqlite wal checkpoint" --text
 ```
 
 On Windows, unpack the zip and keep `zigxng.exe` and `libcurl-impersonate.dll` in the same folder. `SHA256SUMS` on the releases page holds the checksums.
