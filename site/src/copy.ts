@@ -77,7 +77,7 @@ export const copy = {
       median: '応答の時間の中央値（ミリ秒）',
       peak: 'メモリの最大値（MiB）',
       binary: '実行ファイルの大きさ（MiB）',
-      note: (link: string) => `正解の割合は、順位の調整に使っていない質問を 2026-12-27 に 1&nbsp;回だけ出した結果です。測り方と、ほかの道具に負けた項目は<a class="link" href="${link}">測定の文書</a>にあります。`,
+      note: (link: string) => `正解の割合は、順位の調整に使っていない質問を 2026-12-28 に 1&nbsp;回だけ出した結果です。調べたいことを日本語の文で書いた質問は別に測り、58&nbsp;問のうち 1&nbsp;問でした。測り方と、ほかの道具に負けた項目は<a class="link" href="${link}">測定の文書</a>にあります。`,
     },
     pair: {
       h: '見つけたページを<wbr>Zrawl&nbsp;で読む',
@@ -167,7 +167,7 @@ export const copy = {
       median: 'ms, median response time',
       peak: 'MiB, peak memory',
       binary: 'MiB, size of the binary',
-      note: (link: string) => `The questions played no part in tuning and were asked once, on 2026-12-27. The method, and where another tool did better, is in the <a class="link" href="${link}">benchmark notes</a> (Japanese).`,
+      note: (link: string) => `The questions played no part in tuning and were asked once, on 2026-12-28. Questions written as whole Japanese sentences were measured separately: 1 of 58 had the right page in the top 5. The method, and where another tool did better, is in the <a class="link" href="${link}">benchmark notes</a> (Japanese).`,
     },
     pair: {
       h: 'Read what you found with Zrawl',

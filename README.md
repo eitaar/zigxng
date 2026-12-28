@@ -15,18 +15,19 @@ ZigXNG is a metasearch command for people and AI agents who look things up from 
 
 ## Results
 
-Sixty questions that played no part in tuning, asked once on 2026-12-27:
+ZigXNG v0.1.0 and RustXNG 1.6.1 were asked the same questions on 2026-12-28. None of them played a part in tuning ZigXNG. "full+5" is the `full` profile with five search engines turned back on that it had in version 1.0.0.
 
-| | ZigXNG | RustXNG 1.0.0 |
-|---|---|---|
-| The right page is first | **47 of 60** | 29 of 60 |
-| The right page is in the top 5 | **55 of 60** | 43 of 60 |
-| Median answer time | **0.90 s** | 1.20 s |
-| Slowest answer | 2.15 s | **1.64 s** |
-| Peak memory | **39 MiB** | 67 MiB |
-| Median excerpt length | 133 characters | **265 characters** |
+| | ZigXNG | RustXNG full+5 | RustXNG full |
+|---|---|---|---|
+| The right page is first (120 questions) | **98** | 66 | 48 |
+| The right page is in the top 5 (120 questions) | **109** | 93 | 61 |
+| The right page is in the top 5 (58 questions written as Japanese sentences) | 1 | **14** | 0 |
+| Median answer time | **0.70 s** | 0.88 s | 0.88 s |
+| 95th percentile | **0.90 s** | 2.20 s | 2.42 s |
+| Peak memory | 51 MiB | 96 MiB | **42 MiB** |
+| Median excerpt length | 141 characters | **299 characters** | 154 characters |
 
-The slow answers came after Yahoo! JAPAN had refused a request and was being left alone. The method, the other numbers and the misses are in [docs/BENCHMARK.md](docs/BENCHMARK.md) (Japanese).
+The answer times and excerpts are from the 120 questions. ZigXNG does poorly on whole Japanese sentences such as "I want to split a large Rust project into several libraries". Give it the product name and the key words instead. The method, the other numbers and the limits of the comparison are in [docs/BENCHMARK.md](docs/BENCHMARK.md) (Japanese).
 
 ## Quick start
 

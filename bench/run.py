@@ -5,8 +5,8 @@
   python3 bench/run.py zig-out/bin/zigxng --rustxng PATH --set B
 
 Every search goes out to the real search engines from your own address. The pause between questions keeps them
-from refusing it, so do not shorten it. Set A was used to tune the ranking. Set B was used once, for the result
-in docs/BENCHMARK.md. Do not tune against it.
+from refusing it, so do not shorten it. Set A was used to tune the ranking. Sets B and C were each used
+once, for the results in docs/BENCHMARK.md. Do not tune against them.
 """
 import argparse, json, os, pathlib, re, statistics, subprocess, time, urllib.error, urllib.parse, urllib.request
 
@@ -67,7 +67,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("zigxng")
     parser.add_argument("--rustxng")
-    parser.add_argument("--set", choices="AB", default="A")
+    parser.add_argument("--set", choices="ABC", default="A")
     parser.add_argument("--pause", type=float, default=9.0, help="seconds between questions")
     options = parser.parse_args()
 

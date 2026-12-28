@@ -28,7 +28,7 @@ Never run bare `zig build`. `scripts/zig-safe` runs one build at a time with a 4
 - Return a typed failure when an engine refuses or its page cannot be read. Never report it as zero results.
 - Do not shorten the spacing in `src/guard.zig`. It keeps search engines from refusing the user's address.
 - `src/shared/` holds copies of files from Zrawl. Change them there, then run `scripts/check-shared --sync`.
-- If you change the ranking or the routing, compare before and after with `python3 bench/run.py` on set A. Do not tune against set B.
+- If you change the ranking or the routing, compare before and after with `python3 bench/run.py` on set A. Do not tune against sets B and C.
 - Update the documents in the same change. [docs/README.md](docs/README.md) says which document covers what.
 - Avoid new dependencies. GPL, LGPL and AGPL code must not enter the binary.
 - Never commit cookies, tokens, proxy credentials, databases or personal paths.
