@@ -28,15 +28,15 @@ pub fn windowQuota(engine: types.EngineId) ?WindowQuota {
         .google => .{ .max_requests = 4, .window_ms = 60_000 },
         // Shows a CAPTCHA after five requests in half a minute. One request every 17 seconds is fine.
         .startpage => .{ .max_requests = 3, .window_ms = 60_000 },
-        // One per second on average, but a few at once, as when an agent starts several searches together.
-        .yahoo_jp => .{ .max_requests = 10, .window_ms = 10_000 },
+        // Answered HTTP 429 after about 90 requests in six minutes.
+        .yahoo_jp => .{ .max_requests = 60, .window_ms = 5 * 60_000 },
         // Qiita unauthenticated API v2 cap is 60 req/hr; cap at 45/hr to stay safely under limit.
         .qiita => .{ .max_requests = 45, .window_ms = 3_600_000 },
         else => null,
     };
 }
 
-/// yahoo_jp answered HTTP 429 after about 90 requests in six minutes. A third of that leaves room for the first questions.
+/// Half of what `windowQuota` gives yahoo_jp in the same time. The rest is left for the first questions.
 const busy_requests = 30;
 const busy_window_ms = 5 * 60_000;
 
@@ -333,13 +333,13 @@ pub const GuardDb = struct {
         }
     }
 
-    /// Keeps the cookies and the token for the next search. After a refusal they are dropped instead: a session that
-    /// was refused once would be refused again after the cooldown.
+    /// Keeps the cookies and the token for the next search. After a block they are dropped instead: a session that
+    /// was blocked once would be blocked again after the cooldown. HTTP 429 only means "too many now", so it keeps them.
     pub fn keepSession(self: *GuardDb, allocator: std.mem.Allocator, engine: types.EngineId, outcome: types.EngineOutcome, now_sec: i64) void {
         const cookies, const token = switch (outcome) {
             .ok => |ok| .{ ok.set_cookies, ok.session_token },
             .err => |f| switch (f.kind) {
-                .blocked, .rate_limited => return self.forgetSession(engine),
+                .blocked => return self.forgetSession(engine),
                 else => .{ f.set_cookies, f.session_token },
             },
         };
@@ -991,6 +991,27 @@ test "a stopped search keeps its session, and a refused one drops it" {
     try t.expectEqual(null, db.getSessionToken(t.allocator, .startpage, 1003));
 }
 
+test "HTTP 429 keeps the cookies it came with, and HTTP 403 drops them" {
+    const t = std.testing;
+    var db = try GuardDb.openInMemory();
+    defer db.close();
+    db.keepSession(t.allocator, .yahoo_jp, .{ .err = .{ .engine = .yahoo_jp, .kind = .rate_limited, .detail = "HTTP 429", .http_status = 429, .set_cookies = &.{"B=1; Path=/"}, .session_token = "token" } }, 1000);
+    var cookies = db.getCookieHeader(t.allocator, .yahoo_jp, 1001).?;
+    defer cookies.deinit(t.allocator);
+    var token = db.getSessionToken(t.allocator, .yahoo_jp, 1001).?;
+    defer token.deinit(t.allocator);
+    try t.expectEqualStrings("B=1", cookies.header);
+    try t.expectEqualStrings("token", token.header);
+
+    db.keepSession(t.allocator, .yahoo_jp, .{ .err = .{ .engine = .yahoo_jp, .kind = .blocked, .detail = "HTTP 403", .http_status = 403, .set_cookies = &.{"B=2; Path=/"} } }, 1002);
+    try t.expectEqual(null, db.getCookieHeader(t.allocator, .yahoo_jp, 1003));
+    try t.expectEqual(null, db.getSessionToken(t.allocator, .yahoo_jp, 1003));
+}
+
+test "yahoo_jp gets 60 requests in five minutes" {
+    try std.testing.expectEqual(WindowQuota{ .max_requests = 60, .window_ms = 300_000 }, windowQuota(.yahoo_jp).?);
+}
+
 test "a late answer does not end a cooldown" {
     const t = std.testing;
     var db = try GuardDb.openInMemory();
@@ -1025,14 +1046,14 @@ test "a few searches at once go out together, and the window holds back the rest
     var db = try GuardDb.openInMemory();
     defer db.close();
     try std.testing.expectEqual(GuardDecision.proceed, db.reserve(.yahoo_jp, 100, 100_000, 60_000));
-    const slots = testSlots(10, .yahoo_jp, 100_000);
+    const slots = testSlots(60, .yahoo_jp, 100_000);
     for (slots[1..]) |slot| {
         try std.testing.expectEqual(GuardDecision{ .wait_ms = slot }, db.reserve(.yahoo_jp, 100, 100_000, 60_000));
     }
     try std.testing.expect(db.reserve(.yahoo_jp, 100, 100_000, 60_000) == .skip_cooldown);
     // Later, the next slots open one by one as the first ones leave the window, not all at the same time.
-    try std.testing.expectEqual(GuardDecision{ .wait_ms = 2_000 }, db.reserve(.yahoo_jp, 108, 108_000, 60_000));
-    try std.testing.expectEqual(GuardDecision{ .wait_ms = 2_000 + slots[1] }, db.reserve(.yahoo_jp, 108, 108_000, 60_000));
+    try std.testing.expectEqual(GuardDecision{ .wait_ms = 2_000 }, db.reserve(.yahoo_jp, 398, 398_000, 60_000));
+    try std.testing.expectEqual(GuardDecision{ .wait_ms = 2_000 + slots[1] }, db.reserve(.yahoo_jp, 398, 398_000, 60_000));
 }
 
 test "cached results own their strings" {
